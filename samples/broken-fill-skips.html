@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Broken: Fill skips - good-form samples</title>
+    <link rel="stylesheet" href="./samples.css" />
+  </head>
+  <body>
+    <nav><a href="./index.html">&larr; All sample pages</a></nav>
+    <h1>Broken: Fill skips (mixed sections &amp; hidden field)</h1>
+    <p>
+      Trigger autofill on each form to observe skipped fields in
+      <code>chrome://autofill-internals</code>: a billing ZIP inside a card form, a mismatched
+      <code>billing</code> token inside a <code>shipping</code> address form, and a hidden input.
+    </p>
+    <p>
+      Compare with <a href="./payment-good.html">Good: Payment card</a> and
+      <a href="./address-good.html">Good: Address</a>.
+    </p>
+
+    <fieldset>
+      <legend>Card form containing a billing ZIP field</legend>
+      <form id="broken-card-with-zip" name="broken-card-with-zip" method="post" action="/submitted?from=broken-card-with-zip">
+        <label for="cc-name">Name on card</label>
+        <input id="cc-name" name="cc_name" type="text" autocomplete="cc-name" />
+
+        <label for="cc-number">Card number</label>
+        <input id="cc-number" name="cc_number" type="text" autocomplete="cc-number" />
+
+        <label for="cc-exp">Expiry (MM/YY)</label>
+        <input id="cc-exp" name="cc_exp" type="text" autocomplete="cc-exp" />
+
+        <label for="cc-csc">Security code</label>
+        <input id="cc-csc" name="cc_csc" type="text" autocomplete="cc-csc" />
+
+        <label for="billing-zip">Billing ZIP (skipped during card fill)</label>
+        <input id="billing-zip" name="postalCode" type="text" autocomplete="postal-code" />
+
+        <button type="submit">Pay</button>
+      </form>
+    </fieldset>
+
+    <fieldset>
+      <legend>Address form with mismatched section prefix &amp; hidden input</legend>
+      <form id="broken-split-sections" name="broken-split-sections" method="post" action="/submitted?from=broken-split-sections">
+        <label for="ship-name">Full name (<code>shipping name</code>)</label>
+        <input id="ship-name" name="name" type="text" autocomplete="shipping name" />
+
+        <label for="ship-street">Street address (<code>shipping address-line1</code>)</label>
+        <input id="ship-street" name="street" type="text" autocomplete="shipping address-line1" />
+
+        <label for="ship-apt" style="display: none">Apartment (hidden until toggled)</label>
+        <input id="ship-apt" name="street2" type="text" autocomplete="shipping address-line2" style="display: none" />
+
+        <label for="ship-city">City (<code>shipping address-level2</code>)</label>
+        <input id="ship-city" name="city" type="text" autocomplete="shipping address-level2" />
+
+        <label for="bill-zip">Postal code (<code>billing postal-code</code> - wrong section)</label>
+        <input id="bill-zip" name="zip" type="text" autocomplete="billing postal-code" />
+
+        <button type="submit">Continue</button>
+      </form>
+    </fieldset>
+  </body>
+</html>

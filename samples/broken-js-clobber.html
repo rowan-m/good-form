@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Broken: Post-fill JS clobbering - good-form samples</title>
+    <link rel="stylesheet" href="./samples.css" />
+  </head>
+  <body>
+    <nav><a href="./index.html">&larr; All sample pages</a></nav>
+    <h1>Broken: Post-fill JavaScript clobbering &amp; truncation</h1>
+    <p>
+      Trigger address autofill on this form. Minimal inline JavaScript simulates two common
+      framework/mask bugs: clearing the phone number right after autofill and truncating the postal
+      code to 3 characters.
+    </p>
+    <p>Compare with <a href="./address-good.html">Good: Address</a>.</p>
+
+    <form id="broken-js-clobber-form" name="broken-js-clobber-form" method="post" action="/submitted?from=broken-js-clobber">
+      <label for="name">Full name</label>
+      <input id="name" name="name" type="text" autocomplete="name" />
+
+      <label for="email">Email address</label>
+      <input id="email" name="email" type="email" autocomplete="email" />
+
+      <label for="phone">Phone number (cleared by JS after autofill)</label>
+      <input id="phone" name="phone" type="tel" autocomplete="tel" />
+
+      <label for="street">Street address</label>
+      <input id="street" name="street" type="text" autocomplete="address-line1" />
+
+      <label for="city">City</label>
+      <input id="city" name="city" type="text" autocomplete="address-level2" />
+
+      <label for="zip">Postal / ZIP code (truncated to 3 chars by JS after autofill)</label>
+      <input id="zip" name="zip" type="text" autocomplete="postal-code" />
+
+      <button type="submit">Continue</button>
+    </form>
+
+    <script>
+      const phone = document.getElementById('phone');
+      phone.addEventListener('change', () => {
+        if (phone.value) {
+          setTimeout(() => {
+            phone.value = '';
+          }, 50);
+        }
+      });
+
+      const zip = document.getElementById('zip');
+      zip.addEventListener('change', () => {
+        if (zip.value.length > 3) {
+          setTimeout(() => {
+            zip.value = zip.value.slice(0, 3);
+          }, 50);
+        }
+      });
+    </script>
+  </body>
+</html>

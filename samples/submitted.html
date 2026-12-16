@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Submitted - good-form samples</title>
+    <link rel="stylesheet" href="./samples.css" />
+  </head>
+  <body>
+    <nav><a href="./index.html">&larr; All sample pages</a></nav>
+    <h1>Form submitted</h1>
+    <p id="status">The form posted cleanly (303 redirect). Check your Chrome internals log for submission and save/import events.</p>
+    <script>
+      const from = new URLSearchParams(location.search).get('from');
+      if (from) {
+        document.getElementById('status').textContent =
+          `Submitted "${from}" cleanly (303 redirect). Check your Chrome internals log for submission and save/import events.`;
+      }
+    </script>
+  </body>
+</html>

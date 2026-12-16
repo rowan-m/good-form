@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Good: One-time code - good-form samples</title>
+    <link rel="stylesheet" href="./samples.css" />
+  </head>
+  <body>
+    <nav><a href="./index.html">&larr; All sample pages</a></nav>
+    <h1>Good: One-time verification code</h1>
+    <p>
+      Expected result: explicit <code>autocomplete="one-time-code"</code> prevents Chrome from
+      matching credit-card CVC heuristics on a 4-6 digit security code input.
+    </p>
+
+    <form id="otp-good-form" name="otp-good-form" method="post" action="/submitted?from=otp-good">
+      <label for="otp">Verification code</label>
+      <input id="otp" name="otp" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required />
+
+      <button type="submit">Verify</button>
+    </form>
+  </body>
+</html>

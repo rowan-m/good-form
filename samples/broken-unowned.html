@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Broken: Unowned inputs &amp; aborted heuristics - good-form samples</title>
+    <link rel="stylesheet" href="./samples.css" />
+  </head>
+  <body>
+    <nav><a href="./index.html">&larr; All sample pages</a></nav>
+    <h1>Broken: Unowned inputs &amp; aborted heuristic parsing</h1>
+    <p>
+      Demonstrates two structural problems: inputs outside any <code>&lt;form&gt;</code> element
+      (merged into Chrome's synthetic <code>renderer id: 0</code> form) and a small 2-field form
+      without <code>autocomplete</code> tokens that aborts local heuristic parsing.
+    </p>
+    <p>Compare with <a href="./address-good.html">Good: Address</a>.</p>
+
+    <fieldset>
+      <legend>Unowned checkout inputs (no <code>&lt;form&gt;</code> tag)</legend>
+      <div>
+        <label for="unowned-name">Full name</label>
+        <input id="unowned-name" name="full_name" type="text" />
+
+        <label for="unowned-email">Email address</label>
+        <input id="unowned-email" name="email" type="email" />
+
+        <label for="unowned-street">Street address</label>
+        <input id="unowned-street" name="street" type="text" />
+
+        <label for="unowned-city">City</label>
+        <input id="unowned-city" name="city" type="text" />
+
+        <label for="unowned-zip">ZIP code</label>
+        <input id="unowned-zip" name="zip" type="text" />
+
+        <button type="button" id="unowned-btn">Fake submit (button outside form)</button>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Too few fields for heuristics (2 address inputs, no autocomplete)</legend>
+      <form id="too-few-fields-form" name="too-few-fields-form" method="post" action="/submitted?from=too-few-fields">
+        <label for="short-street">Street address</label>
+        <input id="short-street" name="street" type="text" />
+
+        <label for="short-city">City</label>
+        <input id="short-city" name="city" type="text" />
+
+        <button type="submit">Save</button>
+      </form>
+    </fieldset>
+  </body>
+</html>

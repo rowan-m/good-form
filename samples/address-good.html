@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Good: Address &amp; contact - good-form samples</title>
+    <link rel="stylesheet" href="./samples.css" />
+  </head>
+  <body>
+    <nav><a href="./index.html">&larr; All sample pages</a></nav>
+    <h1>Good: Address &amp; contact form</h1>
+    <p>Expected result: clean parse, fill, and submit with zero findings.</p>
+
+    <form id="address-good-form" name="address-good-form" method="post" action="/submitted?from=address-good">
+      <label for="name">Full name</label>
+      <input id="name" name="name" type="text" autocomplete="name" required />
+
+      <label for="email">Email address</label>
+      <input id="email" name="email" type="email" autocomplete="email" required />
+
+      <label for="phone">Phone number</label>
+      <input id="phone" name="phone" type="tel" autocomplete="tel-national" />
+
+      <label for="street">Street address</label>
+      <input id="street" name="street" type="text" autocomplete="address-line1" required />
+
+      <label for="street2">Apartment, suite, etc. (optional)</label>
+      <input id="street2" name="street2" type="text" autocomplete="address-line2" />
+
+      <label for="city">City</label>
+      <input id="city" name="city" type="text" autocomplete="address-level2" required />
+
+      <label for="state">State / region</label>
+      <input id="state" name="state" type="text" autocomplete="address-level1" />
+
+      <label for="zip">Postal / ZIP code</label>
+      <input id="zip" name="zip" type="text" autocomplete="postal-code" required />
+
+      <label for="country">Country</label>
+      <select id="country" name="country" autocomplete="country">
+        <option value="">Select country</option>
+        <option value="GB">United Kingdom</option>
+        <option value="US">United States</option>
+        <option value="CA">Canada</option>
+        <option value="DE">Germany</option>
+      </select>
+
+      <button type="submit">Save address</button>
+    </form>
+  </body>
+</html>

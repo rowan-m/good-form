@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Broken: OTP matched as card CVC - good-form samples</title>
+    <link rel="stylesheet" href="./samples.css" />
+  </head>
+  <body>
+    <nav><a href="./index.html">&larr; All sample pages</a></nav>
+    <h1>Broken: Verification / 2FA code matched as credit card CVC</h1>
+    <p>
+      Numeric security-code inputs without <code>autocomplete="one-time-code"</code> can match
+      Chrome's credit-card CVC heuristic even when no card number is present.
+    </p>
+    <p>Compare with <a href="./otp-good.html">Good: One-time verification code</a>.</p>
+
+    <form id="broken-otp-cvc-form" name="broken-otp-cvc-form" method="post" action="/submitted?from=broken-otp-cvc">
+      <label for="security_code">Verification code (4 digits, no autocomplete)</label>
+      <input id="security_code" name="security_code" type="text" inputmode="numeric" maxlength="4" placeholder="Security code" />
+
+      <button type="submit">Verify code</button>
+    </form>
+  </body>
+</html>

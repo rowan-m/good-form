@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Good: Sign-up &amp; password change - good-form samples</title>
+    <link rel="stylesheet" href="./samples.css" />
+  </head>
+  <body>
+    <nav><a href="./index.html">&larr; All sample pages</a></nav>
+    <h1>Good: Sign-up &amp; password change</h1>
+    <p>
+      Expected result: respects Password Manager invariants (at most one <code>username</code>, one
+      <code>current-password</code>, and two <code>new-password</code> fields per form, all password
+      tokens on <code>type="password"</code>).
+    </p>
+
+    <fieldset>
+      <legend>Create account</legend>
+      <form id="sign-up-good-form" name="sign-up-good-form" method="post" action="/submitted?from=sign-up-good">
+        <label for="signup-email">Email</label>
+        <input id="signup-email" name="email" type="email" autocomplete="username" required />
+
+        <label for="signup-password">New password</label>
+        <input id="signup-password" name="password" type="password" autocomplete="new-password" minlength="12" required />
+
+        <label for="signup-confirm">Confirm new password</label>
+        <input id="signup-confirm" name="password_confirm" type="password" autocomplete="new-password" minlength="12" required />
+
+        <button type="submit">Create account</button>
+      </form>
+    </fieldset>
+
+    <fieldset>
+      <legend>Change password</legend>
+      <form id="change-password-good-form" name="change-password-good-form" method="post" action="/submitted?from=change-password-good">
+        <label for="current-pw">Current password</label>
+        <input id="current-pw" name="current_password" type="password" autocomplete="current-password" required />
+
+        <label for="new-pw">New password</label>
+        <input id="new-pw" name="new_password" type="password" autocomplete="new-password" minlength="12" required />
+
+        <label for="confirm-pw">Confirm new password</label>
+        <input id="confirm-pw" name="confirm_password" type="password" autocomplete="new-password" minlength="12" required />
+
+        <button type="submit">Update password</button>
+      </form>
+    </fieldset>
+  </body>
+</html>

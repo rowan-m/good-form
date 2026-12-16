@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Broken: Labels, IDs, and DOM issues - good-form samples</title>
+    <link rel="stylesheet" href="./samples.css" />
+  </head>
+  <body>
+    <nav><a href="./index.html">&larr; All sample pages</a></nav>
+    <h1>Broken: Labels, IDs, and DOM form issues</h1>
+    <p>
+      Expected result: triggers unlinked <code>&lt;label&gt;</code>, <code>&lt;label&gt;</code>
+      heading over custom buttons, <code>for</code> matching <code>name</code> instead of
+      <code>id</code>, duplicate <code>id</code>, <code>id</code>-only field missing
+      <code>name</code>, React-style generated <code>id</code>, placeholder-only unlabelled field,
+      broken <code>aria-labelledby</code>, empty <code>autocomplete=""</code>, and non-standard
+      <code>autocomplete="phone"</code>.
+    </p>
+
+    <form id="broken-dom-form" method="post" action="/submitted?from=broken-labels-and-ids">
+      <!-- Unlinked <label> next to input missing both id and name -->
+      <div>
+        <label>Full Name *</label>
+        <input type="text" placeholder="Jane Doe" required />
+      </div>
+
+      <!-- id-only field missing name and missing autocomplete -->
+      <div>
+        <label for="contact-email">Work email</label>
+        <input id="contact-email" type="email" required />
+      </div>
+
+      <!-- <label for> matches name instead of id, plus well-intended wrong autocomplete="phone" -->
+      <div>
+        <label for="phone_number">Phone number</label>
+        <input name="phone_number" type="tel" autocomplete="phone" />
+      </div>
+
+      <!-- Unstable generated id without stable name, plus empty autocomplete="" -->
+      <div>
+        <label for=":r0:">Postal code</label>
+        <input id=":r0:" type="text" autocomplete="" />
+      </div>
+
+      <!-- Duplicate id across two inputs -->
+      <div>
+        <label for="dup-field">City</label>
+        <input id="dup-field" name="city" type="text" autocomplete="address-level2" />
+      </div>
+      <div>
+        <label for="dup-field">Country</label>
+        <input id="dup-field" name="country" type="text" autocomplete="country" />
+      </div>
+
+      <!-- Placeholder-only input with no <label> at all -->
+      <div>
+        <input id="org-only" name="organization" type="text" placeholder="Company name" />
+      </div>
+
+      <!-- Broken aria-labelledby target -->
+      <div>
+        <input id="notes" name="notes" type="text" aria-labelledby="missing-notes-heading" />
+      </div>
+
+      <!-- <label> misused as a heading over custom toggle buttons -->
+      <div>
+        <label>Preferred contact method</label>
+        <div>
+          <button type="button">Email</button>
+          <button type="button">Phone</button>
+          <button type="button">SMS</button>
+        </div>
+      </div>
+
+      <button type="submit">Submit</button>
+    </form>
+  </body>
+</html>

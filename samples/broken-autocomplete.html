@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Broken: Autocomplete attributes - good-form samples</title>
+    <link rel="stylesheet" href="./samples.css" />
+  </head>
+  <body>
+    <nav><a href="./index.html">&larr; All sample pages</a></nav>
+    <h1>Broken: Missing, invalid, and <code>off</code> autocomplete</h1>
+    <p>
+      Demonstrates missing <code>autocomplete</code> tokens, <code>autocomplete="off"</code>,
+      non-standard suppression tokens (<code>nope</code>), and invalid compound tokens
+      (<code>username email</code>).
+    </p>
+    <p>
+      Compare with <a href="./address-good.html">Good: Address</a> and
+      <a href="./sign-in-good.html">Good: Sign-in</a>.
+    </p>
+
+    <fieldset>
+      <legend>Address with missing, <code>off</code>, and non-standard tokens</legend>
+      <form id="broken-address-autocomplete" name="broken-address-autocomplete" method="post" action="/submitted?from=broken-address-autocomplete">
+        <label for="name">Full name (missing autocomplete)</label>
+        <input id="name" name="full_name" type="text" />
+
+        <label for="email">Email address (<code>autocomplete="off"</code>)</label>
+        <input id="email" name="email" type="email" autocomplete="off" />
+
+        <label for="street">Street address (<code>autocomplete="nope"</code>)</label>
+        <input id="street" name="street" type="text" autocomplete="nope" />
+
+        <label for="city">City (missing autocomplete)</label>
+        <input id="city" name="city" type="text" />
+
+        <label for="zip">Postal / ZIP code (<code>autocomplete="postal-code zip"</code>)</label>
+        <input id="zip" name="zip" type="text" autocomplete="postal-code zip" />
+
+        <button type="submit">Continue</button>
+      </form>
+    </fieldset>
+
+    <fieldset>
+      <legend>Sign-in with invalid compound token</legend>
+      <form id="broken-login-autocomplete" name="broken-login-autocomplete" method="post" action="/submitted?from=broken-login-autocomplete">
+        <label for="login-email">Email (<code>autocomplete="username email"</code>)</label>
+        <input id="login-email" name="email" type="email" autocomplete="username email" />
+
+        <label for="login-password">Password (<code>autocomplete="off"</code>)</label>
+        <input id="login-password" name="password" type="password" autocomplete="off" />
+
+        <button type="submit">Sign in</button>
+      </form>
+    </fieldset>
+  </body>
+</html>

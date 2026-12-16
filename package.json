@@ -1,0 +1,24 @@
+{
+  "name": "good-form",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Analyse Chrome Autofill and Password Manager internals logs to diagnose and fix form autofill issues.",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=@good-form/parsers && npm run build --workspace=@good-form/diagnostics && npm run build --workspace=@good-form/cli && npm run build --workspace=@good-form/web",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "dev": "npm run dev --workspace=@good-form/web",
+    "samples": "node samples/server.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.1"
+  }
+}
