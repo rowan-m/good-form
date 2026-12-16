@@ -16,7 +16,7 @@ npm install
 npm run build
 ```
 
-After building, run the CLI from the repository root with `npx good-form` (or `node packages/cli/dist/index.js`).
+After building, run the CLI from inside the cloned repository with `npx --no-install good-form` (or `node packages/cli/dist/index.js`). Always include `--no-install` when running via `npx`: an unrelated `good-form` package exists on npm, and `--no-install` ensures `npx` only uses the local workspace binary. If you want a global `good-form` command that works from any directory, run `npm link` inside `packages/cli`.
 
 ## Quick start
 
@@ -24,8 +24,8 @@ Choose the capture method that matches what you are debugging. You can run any m
 
 | Goal | What to run |
 | --- | --- |
-| Quick check of local or server-rendered HTML | `npx good-form --html checkout.html --url https://example.com/checkout` |
-| Live SPA, modal, or authenticated page markup | Capture a DOM snapshot in DevTools or Playwright, then run `npx good-form dom-snapshot.json` |
+| Quick check of local or server-rendered HTML | `npx --no-install good-form --html checkout.html --url https://example.com/checkout` |
+| Live SPA, modal, or authenticated page markup | Capture a DOM snapshot in DevTools or Playwright, then run `npx --no-install good-form dom-snapshot.json` |
 | Full Chrome Autofill and Password Manager trace | Export Chrome internals logs, optionally pair with `dom-snapshot.json`, and run the CLI or web app |
 
 ### 1. Check static HTML or a local page
@@ -33,14 +33,14 @@ Choose the capture method that matches what you are debugging. You can run any m
 Try the CLI immediately against one of the bundled broken sample forms:
 
 ```bash
-npx good-form --html samples/broken-autocomplete.html --url https://example.com/checkout
+npx --no-install good-form --html samples/broken-autocomplete.html --url https://example.com/checkout
 ```
 
 To audit a server-rendered live page or local dev server without opening Chrome, save its HTML and pass `--html`:
 
 ```bash
 curl -sL http://localhost:3000/checkout -o checkout.html
-npx good-form --html checkout.html --url http://localhost:3000/checkout
+npx --no-install good-form --html checkout.html --url http://localhost:3000/checkout
 ```
 
 Pass `--url` so findings report the real origin instead of `file://`.
@@ -52,7 +52,7 @@ Client-rendered apps, dynamic modals, and authenticated flows need a snapshot of
 1. Print the self-contained browser collector snippet:
 
    ```bash
-   npx good-form --print-collector
+   npx --no-install good-form --print-collector
    ```
 
 2. Open the target page in Chrome DevTools Console and copy the snapshot JSON to your clipboard by wrapping the snippet in `copy(...)`:
@@ -66,10 +66,10 @@ Client-rendered apps, dynamic modals, and authenticated flows need a snapshot of
 3. Save the copied JSON as `dom-snapshot.json` and analyse it:
 
    ```bash
-   npx good-form dom-snapshot.json
+   npx --no-install good-form dom-snapshot.json
    ```
 
-To automate this in Playwright, evaluate the snippet returned by `--print-collector` (or import `DOM_SNAPSHOT_COLLECTOR_SCRIPT` from `@good-form/parsers`) inside `page.evaluate(...)`, write the returned object to a `.json` file, and pass it to `npx good-form`.
+To automate this in Playwright, evaluate the snippet returned by `--print-collector` (or import `DOM_SNAPSHOT_COLLECTOR_SCRIPT` from `@good-form/parsers`) inside `page.evaluate(...)`, write the returned object to a `.json` file, and pass it to `npx --no-install good-form`.
 
 ### 3. Trace live Chrome Autofill and Password Manager behaviour
 
@@ -81,14 +81,14 @@ Static DOM inspection cannot see Chrome's field-classification heuristics, fill 
 4. **Click Download Log** to save the `.html` export, then pass one or more files together so `good-form` correlates them into a single session:
 
    ```bash
-   npx good-form autofill-internals.html password-manager-internals.html dom-snapshot.json
+   npx --no-install good-form autofill-internals.html password-manager-internals.html dom-snapshot.json
    ```
 
 You can also drag-and-drop or paste those same files into the local web app (`npm run dev`).
 
 ## Reading the output
 
-Running `npx good-form --html samples/broken-autocomplete.html --url https://example.com/checkout` produces a Markdown report with a finding count, per-form lifecycle strip, actionable fixes, and a field summary table:
+Running `npx --no-install good-form --html samples/broken-autocomplete.html --url https://example.com/checkout` produces a Markdown report with a finding count, per-form lifecycle strip, actionable fixes, and a field summary table:
 
 ````markdown
 # Chrome Autofill Diagnostic Summary
@@ -138,7 +138,7 @@ Each form reports five stages in order: **Parsed**, **Classified**, **Filled**, 
 Because successful analyses always exit `0`, CI checks that want to fail on errors should inspect `totalFindings.error` from `--format json`:
 
 ```bash
-npx good-form --html checkout.html --format json | node -e "
+npx --no-install good-form --html checkout.html --format json | node -e "
   const d = JSON.parse(require('fs').readFileSync(0, 'utf8'));
   process.exit(d.totalFindings.error > 0 ? 1 : 0);
 "
@@ -168,13 +168,13 @@ Positional arguments accept any combination of `chrome://autofill-internals` HTM
 Compare marker 1 (before a fix) against marker 2 (after a fix) inside one Chrome internals export:
 
 ```bash
-npx good-form autofill-internals.html --diff 1:2
+npx --no-install good-form autofill-internals.html --diff 1:2
 ```
 
 Export structured JSON for scripts or CI pipelines (note that `--format json` always emits the full `SessionDiagnosis` object, plus `diff` when `--diff` is passed; `--marker` and `--include-noise` filter Markdown output only):
 
 ```bash
-npx good-form autofill-internals.html dom-snapshot.json --format json > report.json
+npx --no-install good-form autofill-internals.html dom-snapshot.json --format json > report.json
 ```
 
 If your automation also collects Chrome DevTools Protocol `Audits.GenericIssueDetails` form issues, attach them to a `good-form-dom-snapshot` JSON file under the optional `devtoolsIssues` array. `good-form` deduplicates them against its native DOM checks and surfaces any remaining issues under `devtools-form-issue`.
