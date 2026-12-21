@@ -1,7 +1,9 @@
 import type { LogSourceKind } from './types.js';
 
 export function detectLogSource(doc: Document): LogSourceKind | null {
-  const title = (doc.title || doc.querySelector('#h1-title')?.textContent || '').trim().toLowerCase();
+  const title = (doc.title || doc.querySelector('#h1-title')?.textContent || '')
+    .trim()
+    .toLowerCase();
 
   if (title.includes('autofill internals')) {
     return 'autofill-internals';

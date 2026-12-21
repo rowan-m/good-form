@@ -4,7 +4,7 @@ import type { FieldDisplaySummary } from '@good-form/diagnostics';
 
 @customElement('gf-field-table')
 export class GfFieldTable extends LitElement {
-  static styles = css`
+  static readonly styles = css`
     :host {
       display: block;
     }
@@ -151,7 +151,9 @@ export class GfFieldTable extends LitElement {
 
   render() {
     if (this.rows.length === 0) {
-      return html`<div class="table-wrap"><div class="empty">No fields recorded on this form.</div></div>`;
+      return html`<div class="table-wrap">
+        <div class="empty">No fields recorded on this form.</div>
+      </div>`;
     }
 
     return html`
@@ -169,16 +171,44 @@ export class GfFieldTable extends LitElement {
           <tbody>
             ${this.rows.map((row) => {
               const selected = row.field.key === this.selectedFieldKey;
-              const primaryLabel = row.field.label || row.field.name || `Field ${row.field.fieldIndex ?? ''}`;
+              const primaryLabel =
+                row.field.label || row.field.name || `Field ${row.field.fieldIndex ?? ''}`;
+              let idNameLabel: string;
+              if (!row.field.name.trim()) {
+                idNameLabel = 'no id/name';
+              } else if (row.field.hasDomId && row.field.hasDomName === false) {
+                idNameLabel = `id="${row.field.domId}" (no name)`;
+              } else {
+                idNameLabel = `name="${row.field.domName || row.field.name}"`;
+              }
               const subParts = [
-                !row.field.name.trim()
-                  ? 'no id/name'
-                  : row.field.hasDomId && row.field.hasDomName === false
-                    ? `id="${row.field.domId}" (no name)`
-                    : `name="${row.field.domName || row.field.name}"`,
+                idNameLabel,
                 row.field.inputType ? `type="${row.field.inputType}"` : null,
                 row.field.isVisible === false ? 'hidden' : null,
               ].filter(Boolean);
+
+              let hintPillClass = 'pill-none';
+              if (row.htmlHintOk) hintPillClass = 'pill-ok';
+              else if (row.htmlHintLabel !== 'None') hintPillClass = 'pill-err';
+
+              const issueBadges =
+                row.findings.length === 0
+                  ? html`<span class="pill pill-ok">No issues</span>`
+                  : html`
+                      <div class="issue-list">
+                        ${row.findings.map((f) => {
+                          let ownerText = 'Check';
+                          if (f.owner === 'site') ownerText = 'Site fix';
+                          else if (f.owner === 'browser') ownerText = 'Browser behaviour';
+
+                          let cls = 'pill-info';
+                          if (f.severity === 'error') cls = 'pill-err';
+                          else if (f.severity === 'warning') cls = 'pill-warn';
+
+                          return html`<span class="pill ${cls}">${ownerText}</span>`;
+                        })}
+                      </div>
+                    `;
 
               return html`
                 <tr
@@ -194,20 +224,14 @@ export class GfFieldTable extends LitElement {
                 >
                   <td>
                     <div class="field-primary">${primaryLabel}</div>
-                    ${subParts.length > 0
-                      ? html`<div class="field-sub">${subParts.join(' · ')}</div>`
-                      : null}
+                    ${
+                      subParts.length > 0
+                        ? html`<div class="field-sub">${subParts.join(' · ')}</div>`
+                        : null
+                    }
                   </td>
                   <td>
-                    <span
-                      class="mono pill ${row.htmlHintOk
-                        ? 'pill-ok'
-                        : row.htmlHintLabel !== 'None'
-                          ? 'pill-err'
-                          : 'pill-none'}"
-                    >
-                      ${row.htmlHintLabel}
-                    </span>
+                    <span class="mono pill ${hintPillClass}"> ${row.htmlHintLabel} </span>
                   </td>
                   <td>
                     <span class="mono">${row.chromeGuessLabel}</span>
@@ -217,29 +241,7 @@ export class GfFieldTable extends LitElement {
                       ${row.fillOutcomeLabel}
                     </span>
                   </td>
-                  <td>
-                    ${row.findings.length === 0
-                      ? html`<span class="pill pill-ok">No issues</span>`
-                      : html`
-                          <div class="issue-list">
-                            ${row.findings.map((f) => {
-                              const ownerText =
-                                f.owner === 'site'
-                                  ? 'Site fix'
-                                  : f.owner === 'browser'
-                                    ? 'Browser behaviour'
-                                    : 'Check';
-                              const cls =
-                                f.severity === 'error'
-                                  ? 'pill-err'
-                                  : f.severity === 'warning'
-                                    ? 'pill-warn'
-                                    : 'pill-info';
-                              return html`<span class="pill ${cls}">${ownerText}</span>`;
-                            })}
-                          </div>
-                        `}
-                  </td>
+                  <td>${issueBadges}</td>
                 </tr>
               `;
             })}

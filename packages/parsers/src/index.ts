@@ -4,7 +4,6 @@ import { detectLogSource } from './detect.js';
 import { parseDocument } from './dom.js';
 import {
   collectDomSnapshotFromDocument,
-  DOM_SNAPSHOT_COLLECTOR_SCRIPT,
   isDomSnapshotJson,
   parseDomSnapshot,
   tryParseDomSnapshotJson,
@@ -60,8 +59,9 @@ export function parseInternalsHtml(content: string, options: ParseOptions = {}):
     return parsePasswordManagerInternalsDocument(doc, options.fileName);
   }
 
+  const fileSuffix = options.fileName ? ` in "${options.fileName}"` : '';
   throw new Error(
-    `Unrecognised input format${options.fileName ? ` in "${options.fileName}"` : ''}. Pass an exported HTML log from chrome://autofill-internals or chrome://password-manager-internals, or a good-form DOM snapshot JSON file.`,
+    `Unrecognised input format${fileSuffix}. Pass an exported HTML log from chrome://autofill-internals or chrome://password-manager-internals, or a good-form DOM snapshot JSON file.`,
   );
 }
 

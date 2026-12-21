@@ -4,7 +4,7 @@ import type { RawLogFileInput } from '@good-form/parsers';
 
 @customElement('gf-drop-zone')
 export class GfDropZone extends LitElement {
-  static styles = css`
+  static readonly styles = css`
     :host {
       display: flex;
       flex-direction: column;
@@ -20,7 +20,9 @@ export class GfDropZone extends LitElement {
       border-radius: var(--radius-md);
       padding: 36px 28px;
       text-align: center;
-      transition: border-color 0.15s ease, background-color 0.15s ease;
+      transition:
+        border-color 0.15s ease,
+        background-color 0.15s ease;
       cursor: pointer;
     }
 
@@ -240,27 +242,27 @@ export class GfDropZone extends LitElement {
             ${this.showPaste ? 'Hide paste box' : 'Paste HTML or JSON'}
           </button>
         </div>
-        <div class="hint">
-          Processed entirely in your browser. Nothing is uploaded or stored.
-        </div>
+        <div class="hint">Processed entirely in your browser. Nothing is uploaded or stored.</div>
       </div>
 
-      ${this.showPaste
-        ? html`
-            <div class="paste-box">
-              <textarea
-                placeholder="Paste exported HTML from chrome://autofill-internals or chrome://password-manager-internals, or a good-form DOM snapshot JSON..."
-                .value=${this.pastedHtml}
-                @input=${(e: Event) => {
-                  this.pastedHtml = (e.target as HTMLTextAreaElement).value;
-                }}
-              ></textarea>
-              <button type="button" class="btn-primary" @click=${this.submitPasted}>
-                Analyse pasted HTML
-              </button>
-            </div>
-          `
-        : null}
+      ${
+        this.showPaste
+          ? html`
+              <div class="paste-box">
+                <textarea
+                  placeholder="Paste exported HTML from chrome://autofill-internals or chrome://password-manager-internals, or a good-form DOM snapshot JSON..."
+                  .value=${this.pastedHtml}
+                  @input=${(e: Event) => {
+                    this.pastedHtml = (e.target as HTMLTextAreaElement).value;
+                  }}
+                ></textarea>
+                <button type="button" class="btn-primary" @click=${this.submitPasted}>
+                  Analyse pasted HTML
+                </button>
+              </div>
+            `
+          : null
+      }
       ${this.errorMessage ? html`<div class="error-banner">${this.errorMessage}</div>` : null}
     `;
   }

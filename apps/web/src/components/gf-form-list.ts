@@ -4,7 +4,7 @@ import type { FormDiagnosis } from '@good-form/diagnostics';
 
 @customElement('gf-form-list')
 export class GfFormList extends LitElement {
-  static styles = css`
+  static readonly styles = css`
     :host {
       display: block;
     }
@@ -32,7 +32,9 @@ export class GfFormList extends LitElement {
       border-radius: var(--radius-sm);
       padding: 10px 12px;
       cursor: pointer;
-      transition: border-color 0.12s ease, background-color 0.12s ease;
+      transition:
+        border-color 0.12s ease,
+        background-color 0.12s ease;
       display: flex;
       flex-direction: column;
       gap: 4px;
@@ -163,27 +165,37 @@ export class GfFormList extends LitElement {
               <div class="row-top">
                 <span class="name" title=${fd.displayName}>${fd.displayName}</span>
                 <span class="badges">
-                  ${fd.counts.error > 0
-                    ? html`<span class="badge badge-err">${fd.counts.error} err</span>`
-                    : null}
-                  ${fd.counts.warning > 0
-                    ? html`<span class="badge badge-warn">${fd.counts.warning} warn</span>`
-                    : null}
-                  ${totalIssues === 0 && !fd.isBackgroundNoise
-                    ? html`<span class="badge badge-ok">Clean</span>`
-                    : null}
+                  ${
+                    fd.counts.error > 0
+                      ? html`<span class="badge badge-err">${fd.counts.error} err</span>`
+                      : null
+                  }
+                  ${
+                    fd.counts.warning > 0
+                      ? html`<span class="badge badge-warn">${fd.counts.warning} warn</span>`
+                      : null
+                  }
+                  ${
+                    totalIssues === 0 && !fd.isBackgroundNoise
+                      ? html`<span class="badge badge-ok">Clean</span>`
+                      : null
+                  }
                 </span>
               </div>
               <div class="origin" title=${fd.form.origin}>${fd.form.origin}</div>
               <div class="meta">
                 <span>${fd.form.fields.length} field${fd.form.fields.length === 1 ? '' : 's'}</span>
                 <span class="badges">
-                  ${fd.form.sources.includes('autofill-internals')
-                    ? html`<span class="src-tag">Autofill</span>`
-                    : null}
-                  ${fd.form.sources.includes('password-manager-internals')
-                    ? html`<span class="src-tag">Passwords</span>`
-                    : null}
+                  ${
+                    fd.form.sources.includes('autofill-internals')
+                      ? html`<span class="src-tag">Autofill</span>`
+                      : null
+                  }
+                  ${
+                    fd.form.sources.includes('password-manager-internals')
+                      ? html`<span class="src-tag">Passwords</span>`
+                      : null
+                  }
                 </span>
               </div>
             </button>

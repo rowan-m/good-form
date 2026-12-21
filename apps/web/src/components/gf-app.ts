@@ -20,7 +20,7 @@ import {
 
 @customElement('gf-app')
 export class GfApp extends LitElement {
-  static styles = css`
+  static readonly styles = css`
     :host {
       display: block;
       min-height: 100vh;
@@ -507,342 +507,374 @@ export class GfApp extends LitElement {
     input.value = '';
   }
 
-  render() {
-    const diagnosis = this.diagnosis;
-    const activeForms = this.getActiveForms();
-    const selectedForm = activeForms.find((f) => f.form.id === this.selectedFormId);
-    const fieldRows = selectedForm ? buildFieldDisplaySummaries(selectedForm) : [];
-    const formWideFindings = selectedForm
-      ? selectedForm.findings.filter((f) => !f.fieldKey)
-      : [];
-    const selectedFieldRow = fieldRows.find((r) => r.field.key === this.selectedFieldKey);
-    const selectedFormFinding = formWideFindings.find(
-      (f) => f.id === this.selectedFormFindingId,
-    );
+  private formatSourceChip(source: string): string {
+    if (source === 'autofill-internals') return 'Autofill';
+    if (source === 'password-manager-internals') return 'Passwords';
+    return 'DOM';
+  }
+
+  private formatChromeVersion(version: string): string {
+    const trimmed = version.trim();
+    if (!trimmed.endsWith(')')) return trimmed;
+    const openIdx = trimmed.lastIndexOf('(');
+    return openIdx >= 0 ? trimmed.slice(0, openIdx).trimEnd() : trimmed;
+  }
+
+  private renderTopActions(diagnosis: SessionDiagnosis | undefined) {
+    if (!diagnosis) {
+      return html`<span class="meta-chip">100% client-side · PII-scrubbed exports</span>`;
+    }
+    const versionBadge = diagnosis.metadata.chromeVersion
+      ? html`<span class="meta-chip"
+          >Chrome ${this.formatChromeVersion(diagnosis.metadata.chromeVersion)}</span
+        >`
+      : null;
+    const sourcesLabel = diagnosis.metadata.sources
+      .map((s) => this.formatSourceChip(s))
+      .join(' + ');
+
+    return html`
+      ${versionBadge}
+      <span class="meta-chip">${sourcesLabel}</span>
+      <input
+        id="add-file-input"
+        type="file"
+        accept=".html,.htm,.json,text/html,application/json"
+        multiple
+        @change=${this.onAddFileChange}
+      />
+      <button
+        type="button"
+        class="btn"
+        @click=${() => this.renderRoot.querySelector<HTMLInputElement>('#add-file-input')?.click()}
+      >
+        + Add paired file
+      </button>
+      <button type="button" class="btn" @click=${this.copyMarkdown}>
+        ${this.copiedMd ? 'Copied Markdown' : 'Copy Markdown'}
+      </button>
+      <button type="button" class="btn" @click=${this.downloadJson}>Download JSON</button>
+      <button type="button" class="btn" @click=${this.reset}>Reset</button>
+    `;
+  }
+
+  private renderLanding() {
+    return html`
+      <section class="landing">
+        <div class="guide-card">
+          <h2>Capture a clean Chrome internals log</h2>
+          <p class="guide-intro">
+            Chrome records form parsing, classification, fill skips, and post-fill JS changes only
+            while the internals tab is open.
+          </p>
+          <ol class="steps">
+            <li>
+              <strong>Open the internals page first</strong> in a normal (non-Incognito) tab:
+              <code>chrome://autofill-internals</code> for addresses &amp; payments, and/or
+              <code>chrome://password-manager-internals</code> for sign-in &amp; passwords.
+            </li>
+            <li>
+              <strong>Click Add Marker</strong> right before testing so this tool can isolate your
+              flow (and diff before vs. after fixes).
+            </li>
+            <li>
+              <strong>Reproduce the issue</strong> in another tab: load the form, trigger autofill
+              (try DevTools → Autofill → <em>Show test addresses</em>), and submit.
+            </li>
+            <li>
+              <strong>Click Download Log</strong> to save the scrubbed <code>.html</code> file, then
+              drop one or both files here.
+            </li>
+          </ol>
+          <div class="guide-note">
+            Tip: Keep <em>Display PII</em> unchecked in Chrome so personal values remain stripped in
+            the exported HTML file. To also check unlinked <code>&lt;label&gt;</code>s and
+            <code>id</code>-only fields missing <code>name</code>, copy the
+            <button
+              type="button"
+              class="btn"
+              style="margin: 0 4px; padding: 2px 8px; font-size: 11px;"
+              @click=${() => {
+                void navigator.clipboard?.writeText(`copy(${DOM_SNAPSHOT_COLLECTOR_SCRIPT})`);
+              }}
+            >
+              DOM snapshot snippet
+            </button>
+            and run it in DevTools Console on your form page, then paste the copied JSON alongside
+            your internals log.
+          </div>
+        </div>
+
+        <gf-drop-zone
+          .errorMessage=${this.errorMessage}
+          @logs-loaded=${(e: CustomEvent<RawLogFileInput[]>) => this.loadFiles(e.detail)}
+        ></gf-drop-zone>
+      </section>
+    `;
+  }
+
+  private renderInspectFilters() {
+    if (this.viewMode !== 'inspect') return null;
+    const origins = this.getOrigins();
+    const originSelector =
+      origins.length > 1
+        ? html`
+            <label>
+              Origin:
+              <select
+                .value=${this.originFilter}
+                @change=${(e: Event) => {
+                  this.originFilter = (e.target as HTMLSelectElement).value;
+                  this.ensureSelectedForm();
+                }}
+              >
+                <option value="all">All origins</option>
+                ${origins.map((o) => html`<option value=${o}>${o}</option>`)}
+              </select>
+            </label>
+          `
+        : null;
+
+    return html`
+      <div class="filters">
+        ${originSelector}
+        <label>
+          <input
+            type="checkbox"
+            .checked=${this.showNoise}
+            @change=${(e: Event) => {
+              this.showNoise = (e.target as HTMLInputElement).checked;
+              this.ensureSelectedForm();
+            }}
+          />
+          Show ignored / empty forms (${this.getHiddenNoiseCount()})
+        </label>
+      </div>
+    `;
+  }
+
+  private renderToolbar(diagnosis: SessionDiagnosis) {
+    const hasDiff = diagnosis.markers.length >= 2;
+    const compareBtnClass = this.viewMode === 'diff' ? 'btn btn-active' : 'btn';
+    const compareBtn = hasDiff
+      ? html`
+          <button
+            type="button"
+            class=${compareBtnClass}
+            @click=${() => {
+              this.viewMode = this.viewMode === 'diff' ? 'inspect' : 'diff';
+            }}
+          >
+            Compare markers
+          </button>
+        `
+      : null;
+
+    return html`
+      <div class="toolbar">
+        <div class="marker-pills" role="tablist" aria-label="Capture markers">
+          ${diagnosis.markers.map(
+            (m) => html`
+              <button
+                type="button"
+                class="pill-btn ${
+                  this.viewMode === 'inspect' && this.activeMarkerIndex === m.index ? 'active' : ''
+                }"
+                @click=${() => {
+                  this.viewMode = 'inspect';
+                  this.activeMarkerIndex = m.index;
+                  this.ensureSelectedForm();
+                }}
+              >
+                ${m.label}
+              </button>
+            `,
+          )}
+          ${compareBtn}
+        </div>
+
+        ${this.renderInspectFilters()}
+      </div>
+    `;
+  }
+
+  private renderDrawer(
+    selectedForm: FormDiagnosis,
+    selectedFieldRow: ReturnType<typeof buildFieldDisplaySummaries>[number] | undefined,
+    selectedFormFinding: Finding | undefined,
+  ) {
+    if (!selectedFieldRow && !selectedFormFinding) return null;
 
     const drawerFindings: Finding[] = selectedFieldRow
       ? selectedFieldRow.findings
-      : selectedFormFinding
-        ? [selectedFormFinding]
-        : [];
+      : [selectedFormFinding!];
     const drawerRawIds = selectedFieldRow
       ? [
           ...selectedFieldRow.findings.flatMap((f) => f.rawLogIds),
           ...selectedFieldRow.field.rawLogIds,
         ].slice(0, 6)
-      : selectedFormFinding
-        ? selectedFormFinding.rawLogIds
-        : [];
+      : selectedFormFinding!.rawLogIds;
+    const heading = selectedFieldRow
+      ? selectedFieldRow.field.label || selectedFieldRow.field.name || 'Selected field'
+      : selectedFormFinding!.title;
+    const subheading = selectedFieldRow
+      ? [
+          selectedFieldRow.field.name ? `name="${selectedFieldRow.field.name}"` : null,
+          selectedFieldRow.field.inputType ? `type="${selectedFieldRow.field.inputType}"` : null,
+          selectedFieldRow.field.section ? `section="${selectedFieldRow.field.section}"` : null,
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : `Form-level issue · ${selectedForm.displayName}`;
 
-    const hasDiff = (diagnosis?.markers.length ?? 0) >= 2;
+    return html`
+      <gf-fix-drawer
+        .heading=${heading}
+        .subheading=${subheading}
+        .field=${selectedFieldRow?.field}
+        .findings=${drawerFindings}
+        .rawEntries=${this.resolveRawEntries(drawerRawIds)}
+        @close-drawer=${() => {
+          this.selectedFieldKey = '';
+          this.selectedFormFindingId = '';
+        }}
+      ></gf-fix-drawer>
+    `;
+  }
+
+  private renderSelectedForm(selectedForm: FormDiagnosis | undefined) {
+    if (!selectedForm) {
+      return html`<div class="detail-head">Select a form on the left to inspect it.</div>`;
+    }
+
+    const fieldRows = buildFieldDisplaySummaries(selectedForm);
+    const formWideFindings = selectedForm.findings.filter((f) => !f.fieldKey);
+    const selectedFieldRow = fieldRows.find((r) => r.field.key === this.selectedFieldKey);
+    const selectedFormFinding = formWideFindings.find((f) => f.id === this.selectedFormFindingId);
+
+    const formWideSection =
+      formWideFindings.length > 0
+        ? html`
+            <div class="form-findings">
+              ${formWideFindings.map(
+                (f) => html`
+                  <button
+                    type="button"
+                    class="form-finding-btn sev-${f.severity}"
+                    @click=${() => {
+                      this.selectedFieldKey = '';
+                      this.selectedFormFindingId = f.id;
+                    }}
+                  >
+                    <span><strong>${f.severity.toUpperCase()}:</strong> ${f.title}</span>
+                    <span>Inspect fix →</span>
+                  </button>
+                `,
+              )}
+            </div>
+          `
+        : null;
+
+    return html`
+      <div class="detail-head">
+        <div class="detail-title-row">
+          <h2>${selectedForm.displayName}</h2>
+          <span class="detail-origin">${selectedForm.form.origin}</span>
+        </div>
+        <div class="lifecycle">
+          ${selectedForm.stages.map(
+            (s) => html`
+              <div class="stage-pill state-${s.state}">
+                <div class="stage-name">${s.label}</div>
+                <div class="stage-detail">${s.detail}</div>
+              </div>
+            `,
+          )}
+        </div>
+      </div>
+
+      ${formWideSection}
+
+      <p class="section-label">
+        Fields (${fieldRows.length}) · click any row for root cause &amp; fix
+      </p>
+      <gf-field-table
+        .rows=${fieldRows}
+        .selectedFieldKey=${this.selectedFieldKey}
+        @select-field=${(e: CustomEvent<string>) => {
+          this.selectedFormFindingId = '';
+          this.selectedFieldKey = e.detail;
+        }}
+      ></gf-field-table>
+
+      ${this.renderDrawer(selectedForm, selectedFieldRow, selectedFormFinding)}
+    `;
+  }
+
+  private renderDiagnosisBody(diagnosis: SessionDiagnosis) {
+    if (this.viewMode === 'diff') {
+      return html`
+        <gf-marker-diff
+          .markers=${diagnosis.markers}
+          .beforeIndex=${this.diffBeforeIndex}
+          .afterIndex=${this.diffAfterIndex}
+          .diff=${this.computeActiveDiff()}
+          @diff-markers-change=${(e: CustomEvent<{ before: number; after: number }>) => {
+            this.diffBeforeIndex = e.detail.before;
+            this.diffAfterIndex = e.detail.after;
+          }}
+        ></gf-marker-diff>
+      `;
+    }
+
+    const activeForms = this.getActiveForms();
+    const selectedForm = activeForms.find((f) => f.form.id === this.selectedFormId);
+
+    return html`
+      <div class="workspace">
+        <aside>
+          <p class="section-label">Forms (${activeForms.length})</p>
+          <gf-form-list
+            .forms=${activeForms}
+            .selectedFormId=${this.selectedFormId}
+            @select-form=${(e: CustomEvent<string>) => {
+              this.selectedFormId = e.detail;
+              this.selectedFieldKey = '';
+              this.selectedFormFindingId = '';
+            }}
+          ></gf-form-list>
+        </aside>
+
+        <section aria-label="Form diagnosis">${this.renderSelectedForm(selectedForm)}</section>
+      </div>
+    `;
+  }
+
+  render() {
+    const diagnosis = this.diagnosis;
 
     return html`
       <header class="topbar">
         <div class="brand">
           <h1>good-form</h1>
-          ${!diagnosis
-            ? html`<span class="brand-sub">Chrome Autofill &amp; Password Manager log analyser</span>`
-            : null}
+          ${
+            !diagnosis
+              ? html`<span class="brand-sub"
+                  >Chrome Autofill &amp; Password Manager log analyser</span
+                >`
+              : null
+          }
         </div>
 
-        <div class="top-actions">
-          ${diagnosis
-            ? html`
-                ${diagnosis.metadata.chromeVersion
-                  ? html`<span class="meta-chip"
-                      >Chrome ${diagnosis.metadata.chromeVersion.replace(/\s*\([^)]*\)\s*$/, '')}</span
-                    >`
-                  : null}
-                <span class="meta-chip"
-                  >${diagnosis.metadata.sources
-                    .map((s) =>
-                      s === 'autofill-internals'
-                        ? 'Autofill'
-                        : s === 'password-manager-internals'
-                          ? 'Passwords'
-                          : 'DOM',
-                    )
-                    .join(' + ')}</span
-                >
-                <input
-                  id="add-file-input"
-                  type="file"
-                  accept=".html,.htm,.json,text/html,application/json"
-                  multiple
-                  @change=${this.onAddFileChange}
-                />
-                <button
-                  type="button"
-                  class="btn"
-                  @click=${() =>
-                    this.renderRoot.querySelector<HTMLInputElement>('#add-file-input')?.click()}
-                >
-                  + Add paired file
-                </button>
-                <button type="button" class="btn" @click=${this.copyMarkdown}>
-                  ${this.copiedMd ? 'Copied Markdown' : 'Copy Markdown'}
-                </button>
-                <button type="button" class="btn" @click=${this.downloadJson}>
-                  Download JSON
-                </button>
-                <button type="button" class="btn" @click=${this.reset}>Reset</button>
-              `
-            : html`<span class="meta-chip">100% client-side · PII-scrubbed exports</span>`}
-        </div>
+        <div class="top-actions">${this.renderTopActions(diagnosis)}</div>
       </header>
 
       <main>
-        ${!diagnosis
-          ? html`
-              <section class="landing">
-                <div class="guide-card">
-                  <h2>Capture a clean Chrome internals log</h2>
-                  <p class="guide-intro">
-                    Chrome records form parsing, classification, fill skips, and post-fill JS
-                    changes only while the internals tab is open.
-                  </p>
-                  <ol class="steps">
-                    <li>
-                      <strong>Open the internals page first</strong> in a normal (non-Incognito)
-                      tab: <code>chrome://autofill-internals</code> for addresses &amp; payments,
-                      and/or <code>chrome://password-manager-internals</code> for sign-in &amp;
-                      passwords.
-                    </li>
-                    <li>
-                      <strong>Click Add Marker</strong> right before testing so this tool can
-                      isolate your flow (and diff before vs. after fixes).
-                    </li>
-                    <li>
-                      <strong>Reproduce the issue</strong> in another tab: load the form, trigger
-                      autofill (try DevTools → Autofill → <em>Show test addresses</em>), and submit.
-                    </li>
-                    <li>
-                      <strong>Click Download Log</strong> to save the scrubbed <code>.html</code>
-                      file, then drop one or both files here.
-                    </li>
-                  </ol>
-                  <div class="guide-note">
-                    Tip: Keep <em>Display PII</em> unchecked in Chrome so personal values remain
-                    stripped in the exported HTML file. To also check unlinked
-                    <code>&lt;label&gt;</code>s and <code>id</code>-only fields missing
-                    <code>name</code>, copy the
-                    <button
-                      type="button"
-                      class="btn"
-                      style="margin: 0 4px; padding: 2px 8px; font-size: 11px;"
-                      @click=${() => {
-                        void navigator.clipboard?.writeText(
-                          `copy(${DOM_SNAPSHOT_COLLECTOR_SCRIPT})`,
-                        );
-                      }}
-                    >
-                      DOM snapshot snippet
-                    </button>
-                    and run it in DevTools Console on your form page, then paste the copied JSON
-                    alongside your internals log.
-                  </div>
-                </div>
-
-                <gf-drop-zone
-                  .errorMessage=${this.errorMessage}
-                  @logs-loaded=${(e: CustomEvent<RawLogFileInput[]>) => this.loadFiles(e.detail)}
-                ></gf-drop-zone>
-              </section>
-            `
-          : html`
-              <div class="toolbar">
-                <div class="marker-pills" role="tablist" aria-label="Capture markers">
-                  ${diagnosis.markers.map(
-                    (m) => html`
-                      <button
-                        type="button"
-                        class="pill-btn ${this.viewMode === 'inspect' && this.activeMarkerIndex === m.index ? 'active' : ''}"
-                        @click=${() => {
-                          this.viewMode = 'inspect';
-                          this.activeMarkerIndex = m.index;
-                          this.ensureSelectedForm();
-                        }}
-                      >
-                        ${m.label}
-                      </button>
-                    `,
-                  )}
-                  ${hasDiff
-                    ? html`
-                        <button
-                          type="button"
-                          class="btn ${this.viewMode === 'diff' ? 'btn-active' : ''}"
-                          @click=${() => {
-                            this.viewMode = this.viewMode === 'diff' ? 'inspect' : 'diff';
-                          }}
-                        >
-                          Compare markers
-                        </button>
-                      `
-                    : null}
-                </div>
-
-                ${this.viewMode === 'inspect'
-                  ? html`
-                      <div class="filters">
-                        ${this.getOrigins().length > 1
-                          ? html`
-                              <label>
-                                Origin:
-                                <select
-                                  .value=${this.originFilter}
-                                  @change=${(e: Event) => {
-                                    this.originFilter = (e.target as HTMLSelectElement).value;
-                                    this.ensureSelectedForm();
-                                  }}
-                                >
-                                  <option value="all">All origins</option>
-                                  ${this.getOrigins().map(
-                                    (o) => html`<option value=${o}>${o}</option>`,
-                                  )}
-                                </select>
-                              </label>
-                            `
-                          : null}
-                        <label>
-                          <input
-                            type="checkbox"
-                            .checked=${this.showNoise}
-                            @change=${(e: Event) => {
-                              this.showNoise = (e.target as HTMLInputElement).checked;
-                              this.ensureSelectedForm();
-                            }}
-                          />
-                          Show ignored / empty forms (${this.getHiddenNoiseCount()})
-                        </label>
-                      </div>
-                    `
-                  : null}
-              </div>
-
-              ${this.viewMode === 'diff'
-                ? html`
-                    <gf-marker-diff
-                      .markers=${diagnosis.markers}
-                      .beforeIndex=${this.diffBeforeIndex}
-                      .afterIndex=${this.diffAfterIndex}
-                      .diff=${this.computeActiveDiff()}
-                      @diff-markers-change=${(
-                        e: CustomEvent<{ before: number; after: number }>,
-                      ) => {
-                        this.diffBeforeIndex = e.detail.before;
-                        this.diffAfterIndex = e.detail.after;
-                      }}
-                    ></gf-marker-diff>
-                  `
-                : html`
-                    <div class="workspace">
-                      <aside>
-                        <p class="section-label">Forms (${activeForms.length})</p>
-                        <gf-form-list
-                          .forms=${activeForms}
-                          .selectedFormId=${this.selectedFormId}
-                          @select-form=${(e: CustomEvent<string>) => {
-                            this.selectedFormId = e.detail;
-                            this.selectedFieldKey = '';
-                            this.selectedFormFindingId = '';
-                          }}
-                        ></gf-form-list>
-                      </aside>
-
-                      <section aria-label="Form diagnosis">
-                        ${selectedForm
-                          ? html`
-                              <div class="detail-head">
-                                <div class="detail-title-row">
-                                  <h2>${selectedForm.displayName}</h2>
-                                  <span class="detail-origin">${selectedForm.form.origin}</span>
-                                </div>
-                                <div class="lifecycle">
-                                  ${selectedForm.stages.map(
-                                    (s) => html`
-                                      <div class="stage-pill state-${s.state}">
-                                        <div class="stage-name">${s.label}</div>
-                                        <div class="stage-detail">${s.detail}</div>
-                                      </div>
-                                    `,
-                                  )}
-                                </div>
-                              </div>
-
-                              ${formWideFindings.length > 0
-                                ? html`
-                                    <div class="form-findings">
-                                      ${formWideFindings.map(
-                                        (f) => html`
-                                          <button
-                                            type="button"
-                                            class="form-finding-btn sev-${f.severity}"
-                                            @click=${() => {
-                                              this.selectedFieldKey = '';
-                                              this.selectedFormFindingId = f.id;
-                                            }}
-                                          >
-                                            <span><strong>${f.severity.toUpperCase()}:</strong> ${f.title}</span>
-                                            <span>Inspect fix →</span>
-                                          </button>
-                                        `,
-                                      )}
-                                    </div>
-                                  `
-                                : null}
-
-                              <p class="section-label">
-                                Fields (${fieldRows.length}) · click any row for root cause &amp; fix
-                              </p>
-                              <gf-field-table
-                                .rows=${fieldRows}
-                                .selectedFieldKey=${this.selectedFieldKey}
-                                @select-field=${(e: CustomEvent<string>) => {
-                                  this.selectedFormFindingId = '';
-                                  this.selectedFieldKey = e.detail;
-                                }}
-                              ></gf-field-table>
-
-                              ${selectedFieldRow || selectedFormFinding
-                                ? html`
-                                    <gf-fix-drawer
-                                      .heading=${selectedFieldRow
-                                        ? selectedFieldRow.field.label ||
-                                          selectedFieldRow.field.name ||
-                                          'Selected field'
-                                        : selectedFormFinding!.title}
-                                      .subheading=${selectedFieldRow
-                                        ? [
-                                            selectedFieldRow.field.name
-                                              ? `name="${selectedFieldRow.field.name}"`
-                                              : null,
-                                            selectedFieldRow.field.inputType
-                                              ? `type="${selectedFieldRow.field.inputType}"`
-                                              : null,
-                                            selectedFieldRow.field.section
-                                              ? `section="${selectedFieldRow.field.section}"`
-                                              : null,
-                                          ]
-                                            .filter(Boolean)
-                                            .join(' · ')
-                                        : `Form-level issue · ${selectedForm.displayName}`}
-                                      .field=${selectedFieldRow?.field}
-                                      .findings=${drawerFindings}
-                                      .rawEntries=${this.resolveRawEntries(drawerRawIds)}
-                                      @close-drawer=${() => {
-                                        this.selectedFieldKey = '';
-                                        this.selectedFormFindingId = '';
-                                      }}
-                                    ></gf-fix-drawer>
-                                  `
-                                : null}
-                            `
-                          : html`<div class="detail-head">Select a form on the left to inspect it.</div>`}
-                      </section>
-                    </div>
-                  `}
-            `}
+        ${
+          !diagnosis
+            ? this.renderLanding()
+            : html`${this.renderToolbar(diagnosis)} ${this.renderDiagnosisBody(diagnosis)}`
+        }
       </main>
     `;
   }

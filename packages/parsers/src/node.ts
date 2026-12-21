@@ -5,12 +5,7 @@ import {
   parsePageHtmlAsDomSnapshot,
   type CollectDomSnapshotOptions,
 } from './index.js';
-import type {
-  HtmlDocumentParser,
-  ParseOptions,
-  RawLogFileInput,
-  SessionModel,
-} from './types.js';
+import type { HtmlDocumentParser, ParseOptions, RawLogFileInput, SessionModel } from './types.js';
 
 export const nodeHtmlParser: HtmlDocumentParser = (html: string): Document => {
   return parseHTML(html).document as unknown as Document;
@@ -30,8 +25,6 @@ export function parsePageHtmlAsDomSnapshotNode(
   return parsePageHtmlAsDomSnapshot(html, { ...options, parseHtml: nodeHtmlParser });
 }
 
-export function parseInternalsSessionNode(
-  files: RawLogFileInput[],
-): SessionModel {
+export function parseInternalsSessionNode(files: RawLogFileInput[]): SessionModel {
   return parseInternalsSession(files, nodeHtmlParser);
 }

@@ -5,7 +5,7 @@ import type { Finding } from '@good-form/diagnostics';
 
 @customElement('gf-fix-drawer')
 export class GfFixDrawer extends LitElement {
-  static styles = css`
+  static readonly styles = css`
     :host {
       display: block;
     }
@@ -222,6 +222,62 @@ export class GfFixDrawer extends LitElement {
     }
   }
 
+  private renderOwnerLabel(owner: Finding['owner']): string {
+    if (owner === 'site') return 'Site fix';
+    if (owner === 'browser') return 'Browser behaviour';
+    return 'Check';
+  }
+
+  private renderFindingCard(f: Finding) {
+    const ownerLabel = this.renderOwnerLabel(f.owner);
+    const copyLabel = this.copiedId === f.id ? 'Copied' : 'Copy';
+    return html`
+      <article class="finding-card">
+        <div class="finding-head">
+          <span class="badge sev-${f.severity}">${f.severity}</span>
+          <span class="badge owner">${ownerLabel}</span>
+          <span class="finding-title">${f.title}</span>
+        </div>
+        <p class="explanation">${f.explanation}</p>
+        ${
+          f.fixSnippet
+            ? html`
+                <div class="snippet-wrap">
+                  <pre><code>${f.fixSnippet}</code></pre>
+                  <button
+                    type="button"
+                    class="copy-btn"
+                    @click=${() => this.copySnippet(f.id, f.fixSnippet!)}
+                  >
+                    ${copyLabel}
+                  </button>
+                </div>
+              `
+            : null
+        }
+        <a class="doc-link" href=${f.docUrl} target="_blank" rel="noopener noreferrer">
+          <span>${f.docLabel}</span>
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+            <path
+              d="M3.5 2.5H9.5V8.5M9.5 2.5L2.5 9.5"
+              stroke="currentColor"
+              stroke-width="1.4"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </a>
+      </article>
+    `;
+  }
+
+  private renderBody() {
+    if (this.findings.length === 0) {
+      return html`<div class="clean-note">No issues flagged for this field.</div>`;
+    }
+    return this.findings.map((f) => this.renderFindingCard(f));
+  }
+
   render() {
     return html`
       <section class="drawer" aria-label="Field and finding details">
@@ -233,65 +289,23 @@ export class GfFixDrawer extends LitElement {
           <button type="button" class="close-btn" @click=${this.close}>Close</button>
         </div>
 
-        ${this.findings.length === 0
-          ? html`<div class="clean-note">No issues flagged for this field.</div>`
-          : this.findings.map((f) => {
-              const ownerLabel =
-                f.owner === 'site'
-                  ? 'Site fix'
-                  : f.owner === 'browser'
-                    ? 'Browser behaviour'
-                    : 'Check';
-              return html`
-                <article class="finding-card">
-                  <div class="finding-head">
-                    <span class="badge sev-${f.severity}">${f.severity}</span>
-                    <span class="badge owner">${ownerLabel}</span>
-                    <span class="finding-title">${f.title}</span>
-                  </div>
-                  <p class="explanation">${f.explanation}</p>
-                  ${f.fixSnippet
-                    ? html`
-                        <div class="snippet-wrap">
-                          <pre><code>${f.fixSnippet}</code></pre>
-                          <button
-                            type="button"
-                            class="copy-btn"
-                            @click=${() => this.copySnippet(f.id, f.fixSnippet!)}
-                          >
-                            ${this.copiedId === f.id ? 'Copied' : 'Copy'}
-                          </button>
-                        </div>
-                      `
-                    : null}
-                  <a class="doc-link" href=${f.docUrl} target="_blank" rel="noopener noreferrer">
-                    <span>${f.docLabel}</span>
-                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                      <path
-                        d="M3.5 2.5H9.5V8.5M9.5 2.5L2.5 9.5"
-                        stroke="currentColor"
-                        stroke-width="1.4"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                      />
-                    </svg>
-                  </a>
-                </article>
-              `;
-            })}
-        ${this.rawEntries.length > 0
-          ? html`
-              <details>
-                <summary>Show raw log entries (${this.rawEntries.length})</summary>
-                ${this.rawEntries.map(
-                  (entry) => html`
-                    <pre class="raw-log">[${entry.source}${entry.scope ? ` · ${entry.scope}` : ''}]
+        ${this.renderBody()}
+        ${
+          this.rawEntries.length > 0
+            ? html`
+                <details>
+                  <summary>Show raw log entries (${this.rawEntries.length})</summary>
+                  ${this.rawEntries.map(
+                    (entry) => html`
+                      <pre class="raw-log">
+[${entry.source}${entry.scope ? ` · ${entry.scope}` : ''}]
 ${entry.text}</pre>
-                  `,
-                )}
-              </details>
-            `
-          : null}
+                    `,
+                  )}
+                </details>
+              `
+            : null
+        }
       </section>
     `;
   }

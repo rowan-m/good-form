@@ -48,7 +48,13 @@ export function cleanText(el: Element | null | undefined): string {
   return chunks
     .join('')
     .replace(/\r\n/g, '\n')
-    .replace(/\t+\n/g, '\n')
+    .split('\n')
+    .map((line) => {
+      let end = line.length;
+      while (end > 0 && line[end - 1] === '\t') end -= 1;
+      return line.slice(0, end);
+    })
+    .join('\n')
     .trim();
 }
 
@@ -71,6 +77,8 @@ export function extractOrigin(urlOrHost: string | undefined): string {
   try {
     return new URL(candidate).origin;
   } catch {
-    return candidate.replace(/\/+$/, '');
+    let end = candidate.length;
+    while (end > 0 && candidate[end - 1] === '/') end -= 1;
+    return candidate.slice(0, end);
   }
 }

@@ -9,16 +9,43 @@
     "apps/*"
   ],
   "scripts": {
+    "audit:node": "audit-ci --config audit-ci.json",
     "build": "npm run build --workspace=@good-form/parsers && npm run build --workspace=@good-form/diagnostics && npm run build --workspace=@good-form/cli && npm run build --workspace=@good-form/web",
-    "test": "vitest run",
-    "test:watch": "vitest",
-    "typecheck": "npm run typecheck --workspaces --if-present",
+    "check": "npm run format:check && npm run lint && npm run lint:sonar && npm run lint:security && npm run typecheck && npm run depcruise && npm run build && npm run test",
+    "depcruise": "depcruise packages/*/src apps/*/src samples/server.mjs",
     "dev": "npm run dev --workspace=@good-form/web",
-    "samples": "node samples/server.mjs"
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "eslint .",
+    "lint:security": "eslint . -c eslint.security.config.js",
+    "lint:sonar": "eslint . -c eslint.sonar.config.js",
+    "samples": "node samples/server.mjs",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "test:watch": "vitest",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  },
+  "allowScripts": {
+    "esbuild@0.25.12": true
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/node": "^26.6.12",
-    "typescript": "^7.1.2",
+    "@vitest/coverage-v8": "^5.1.2",
+    "audit-ci": "^7.1.2",
+    "dependency-cruiser": "^18.9.1",
+    "eslint": "^10.17.0",
+    "eslint-plugin-no-unsanitized": "^4.1.5",
+    "eslint-plugin-security": "^4.2.1",
+    "eslint-plugin-sonarjs": "^4.2.3",
+    "globals": "^17.15.0",
+    "prettier": "^3.10.3",
+    "prettier-plugin-packagejson": "^3.1.0",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.76.0",
     "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=22.13.0"
   }
 }

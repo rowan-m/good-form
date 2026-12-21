@@ -6,10 +6,7 @@ import {
   DOM_SNAPSHOT_COLLECTOR_SCRIPT,
   type SessionModel,
 } from '@good-form/parsers';
-import {
-  parseInternalsHtmlNode,
-  parsePageHtmlAsDomSnapshotNode,
-} from '@good-form/parsers/node';
+import { parseInternalsHtmlNode, parsePageHtmlAsDomSnapshotNode } from '@good-form/parsers/node';
 import {
   diagnoseSession,
   diffMarkers,
@@ -116,8 +113,9 @@ function main(): void {
     const before = diagnosis.markers.find((m) => m.index === diffPair[0]);
     const after = diagnosis.markers.find((m) => m.index === diffPair[1]);
     if (!before || !after) {
+      const available = diagnosis.markers.map((m) => `${m.index} (${m.label})`).join(', ');
       console.error(
-        `Could not find markers ${diffPair[0]} and ${diffPair[1]}. Available markers: ${diagnosis.markers.map((m) => `${m.index} (${m.label})`).join(', ')}`,
+        `Could not find markers ${diffPair[0]} and ${diffPair[1]}. Available markers: ${available}`,
       );
       process.exit(1);
       return;

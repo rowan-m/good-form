@@ -49,7 +49,7 @@ describe('@good-form/parsers (Chrome 158 fixtures)', () => {
 
     const phoneField = unownedForm!.fields.find((f) => f.name === 'phone');
     expect(phoneField).toBeDefined();
-    expect(phoneField!.jsModifications.length).toBe(1);
+    expect(phoneField!.jsModifications).toHaveLength(1);
     expect(phoneField!.jsModifications[0]!.oldStructure).toBe('0000000000');
     expect(phoneField!.jsModifications[0]!.newStructure).toBe('');
 
@@ -102,11 +102,8 @@ describe('@good-form/parsers (Chrome 158 fixtures)', () => {
       { html: pwmHtml, fileName: 'password-manager-internals-sample.html' },
     ]);
 
-    expect(merged.metadata.sources).toEqual([
-      'autofill-internals',
-      'password-manager-internals',
-    ]);
-    expect(merged.markers.length).toBe(2);
+    expect(merged.metadata.sources).toEqual(['autofill-internals', 'password-manager-internals']);
+    expect(merged.markers).toHaveLength(2);
 
     const correlatedLogin = merged.markers[0]!.forms.find((f) => f.formName === 'login-form');
     expect(correlatedLogin).toBeDefined();
@@ -144,9 +141,9 @@ describe('@good-form/parsers (Chrome 158 fixtures)', () => {
       url: 'http://127.0.0.1:4199/apply',
     });
     expect(snapshot.format).toBe('good-form-dom-snapshot');
-    expect(snapshot.forms.length).toBe(1);
+    expect(snapshot.forms).toHaveLength(1);
     const form = snapshot.forms[0]!;
-    expect(form.fields.length).toBe(2);
+    expect(form.fields).toHaveLength(2);
     expect(form.fields[0]!.hasIdAttr).toBe(false);
     expect(form.fields[0]!.hasNameAttr).toBe(false);
     expect(form.fields[0]!.nearbyLabelText).toBe('Full Name *');
@@ -191,9 +188,9 @@ describe('@good-form/parsers (Chrome 158 fixtures)', () => {
       { html: jsonStr, fileName: 'apply-dom.json' },
     ]);
     expect(merged.metadata.sources).toEqual(['autofill-internals', 'dom-snapshot']);
-    expect(merged.markers[0]!.forms.length).toBe(1);
+    expect(merged.markers[0]!.forms).toHaveLength(1);
     const mergedForm = merged.markers[0]!.forms[0]!;
-    expect(mergedForm.fields.length).toBe(2);
+    expect(mergedForm.fields).toHaveLength(2);
     expect(mergedForm.fields[0]!.overallType).toBe('NAME_FULL');
     expect(mergedForm.fields[0]!.hasDomId).toBe(false);
     expect(mergedForm.fields[1]!.overallType).toBe('EMAIL_ADDRESS');
@@ -206,7 +203,7 @@ describe('@good-form/parsers (Chrome 158 fixtures)', () => {
       fileName: 'apply.html',
       url: 'http://127.0.0.1:4199/apply',
     });
-    expect(staticSession.markers[0]!.forms[0]!.fields.length).toBe(2);
+    expect(staticSession.markers[0]!.forms[0]!.fields).toHaveLength(2);
     expect(DOM_SNAPSHOT_COLLECTOR_SCRIPT).toContain('good-form-dom-snapshot');
   });
 });

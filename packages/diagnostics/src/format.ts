@@ -83,15 +83,10 @@ export function formatDiagnosisMarkdown(
         lines.push('');
       } else {
         for (const finding of fd.findings) {
-          const ownerTag =
-            finding.owner === 'site'
-              ? 'Site fix'
-              : finding.owner === 'browser'
-                ? 'Browser behaviour'
-                : 'Check';
-          lines.push(
-            `- **[${finding.severity.toUpperCase()} · ${ownerTag}] ${finding.title}**`,
-          );
+          let ownerTag = 'Check';
+          if (finding.owner === 'site') ownerTag = 'Site fix';
+          else if (finding.owner === 'browser') ownerTag = 'Browser behaviour';
+          lines.push(`- **[${finding.severity.toUpperCase()} · ${ownerTag}] ${finding.title}**`);
           lines.push(`  ${finding.explanation}`);
           if (finding.fixSnippet) {
             lines.push('  ```html');
@@ -111,11 +106,12 @@ export function formatDiagnosisMarkdown(
         lines.push('| --- | --- | --- | --- |');
         for (const fs of fields) {
           const baseName = fs.field.label || fs.field.name || `Field ${fs.field.fieldIndex ?? ''}`;
-          const name = !fs.field.name.trim()
-            ? `${baseName} (no id/name)`
-            : fs.field.hasDomId && fs.field.hasDomName === false
-              ? `${baseName} (id only, no name)`
-              : baseName;
+          let name = baseName;
+          if (!fs.field.name.trim()) {
+            name = `${baseName} (no id/name)`;
+          } else if (fs.field.hasDomId && fs.field.hasDomName === false) {
+            name = `${baseName} (id only, no name)`;
+          }
           lines.push(
             `| ${name} | ${fs.htmlHintLabel} | ${fs.chromeGuessLabel} | ${fs.fillOutcomeLabel} |`,
           );

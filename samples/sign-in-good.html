@@ -11,15 +11,27 @@
     <h1>Good: Sign-in form</h1>
     <p>
       Expected result: valid <code>autocomplete="username"</code> and
-      <code>autocomplete="current-password"</code> recognised by Password Manager with zero findings.
+      <code>autocomplete="current-password"</code> recognised by Password Manager with zero
+      findings.
     </p>
 
-    <form id="sign-in-good-form" name="sign-in-good-form" method="post" action="/submitted?from=sign-in-good">
+    <form
+      id="sign-in-good-form"
+      name="sign-in-good-form"
+      method="post"
+      action="/submitted?from=sign-in-good"
+    >
       <label for="username">Email or username</label>
       <input id="username" name="username" type="email" autocomplete="username" required />
 
       <label for="password">Password</label>
-      <input id="password" name="password" type="password" autocomplete="current-password" required />
+      <input
+        id="password"
+        name="password"
+        type="password"
+        autocomplete="current-password"
+        required
+      />
 
       <button type="submit">Sign in</button>
     </form>

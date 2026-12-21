@@ -299,13 +299,19 @@ export function inferExpectedAutocompleteFromDom(
   }
 
   if (inputType === 'textarea') {
-    if (/\b(street\s*address|mailing\s*address|shipping\s*address|billing\s*address)\b/.test(combined)) {
+    if (
+      /\b(street\s*address|mailing\s*address|shipping\s*address|billing\s*address)\b/.test(combined)
+    ) {
       return { token: 'street-address', reason: 'street address textarea' };
     }
     return null;
   }
 
-  if (/\b(one[\s_-]*time|verification[\s_-]*code|\botp\b|2fa|auth(?:entication)?[\s_-]*code)\b/.test(combined)) {
+  if (
+    /\b(one[\s_-]*time|verification[\s_-]*code|\botp\b|2fa|auth(?:entication)?[\s_-]*code)\b/.test(
+      combined,
+    )
+  ) {
     return { token: 'one-time-code', reason: 'one-time verification code input' };
   }
   if (/\b(card[\s_-]*number|cc[\s_-]*num)\b/.test(combined)) {
@@ -334,7 +340,11 @@ export function inferExpectedAutocompleteFromDom(
   ) {
     return { token: 'name', reason: 'full name input' };
   }
-  if (/\b(street[\s_-]*address|address[\s_-]*line[\s_-]*1|billing[\s_-]*address|shipping[\s_-]*address)\b/.test(combined)) {
+  if (
+    /\b(street[\s_-]*address|address[\s_-]*line[\s_-]*1|billing[\s_-]*address|shipping[\s_-]*address)\b/.test(
+      combined,
+    )
+  ) {
     return { token: 'address-line1', reason: 'street address input' };
   }
   if (/\b(address[\s_-]*line[\s_-]*2|apartment|apt\b|suite)\b/.test(combined)) {
@@ -429,7 +439,11 @@ function fieldDisplayLabel(field: FieldRecord): string {
   if (field.label && field.name && field.label.toLowerCase() !== field.name.toLowerCase()) {
     return `${field.label} (${field.name})`;
   }
-  return field.label || field.name || (field.fieldIndex !== undefined ? `Field ${field.fieldIndex}` : 'Unnamed field');
+  return (
+    field.label ||
+    field.name ||
+    (field.fieldIndex !== undefined ? `Field ${field.fieldIndex}` : 'Unnamed field')
+  );
 }
 
 const UNSTABLE_ID_PATTERNS: RegExp[] = [
@@ -450,21 +464,28 @@ function suggestFieldName(field: FieldRecord, domToken?: string): string {
   if (current && !isUnstableGeneratedId(current)) return current;
   const fromType = OVERALL_TO_RECOMMENDED_TOKEN[field.overallType ?? ''] ?? domToken;
   if (fromType) return fromType;
-  const slug = (field.label || field.domNearbyLabel || '')
+  const rawSlug = (field.label || field.domNearbyLabel || '')
     .toLowerCase()
     .replace(/\*+/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 32);
+    .replace(/[^a-z0-9]+/g, '-');
+  let start = 0;
+  let end = rawSlug.length;
+  while (start < end && rawSlug[start] === '-') start += 1;
+  while (end > start && rawSlug[end - 1] === '-') end -= 1;
+  const slug = rawSlug.slice(start, end).slice(0, 32);
   if (slug) return slug;
   return field.fieldIndex !== undefined ? `field-${field.fieldIndex}` : 'field';
 }
 
 function isClassifiedFillableType(type: string | undefined): boolean {
   if (!type) return false;
-  return !['UNKNOWN_TYPE', 'EMPTY_TYPE', 'NO_SERVER_DATA', 'SEARCH_TERM', 'HTML_TYPE_UNSPECIFIED'].includes(
-    type,
-  );
+  return ![
+    'UNKNOWN_TYPE',
+    'EMPTY_TYPE',
+    'NO_SERVER_DATA',
+    'SEARCH_TERM',
+    'HTML_TYPE_UNSPECIFIED',
+  ].includes(type);
 }
 
 function isEffectivelyHidden(field: FieldRecord, formHasAnyVisibleField: boolean): boolean {
@@ -523,7 +544,11 @@ function describeSkipReason(
     };
   }
 
-  if (lower.includes('iframe') || lower.includes('security policy') || lower.includes('cross-origin')) {
+  if (
+    lower.includes('iframe') ||
+    lower.includes('security policy') ||
+    lower.includes('cross-origin')
+  ) {
     return {
       owner: 'site',
       severity: 'error',
@@ -571,10 +596,11 @@ function describeSkipReason(
     };
   }
 
+  const detailSuffix = detail && detail !== skipReason ? ` (${detail})` : '';
   return {
     owner: 'check',
     severity: 'warning',
-    explanation: `Chrome skipped "${fieldDisplayLabel(field)}" during autofill: ${skipReason}${detail && detail !== skipReason ? ` (${detail})` : ''}.`,
+    explanation: `Chrome skipped "${fieldDisplayLabel(field)}" during autofill: ${skipReason}${detailSuffix}.`,
     doc: DOCS.autofill,
   };
 }
@@ -815,7 +841,12 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
   // Duplicate id checks apply even outside strictly fillable forms (always invalid HTML)
   const reportedDupIds = new Set<string>();
   for (const field of form.fields) {
-    if (field.domId && field.duplicateIdCount && field.duplicateIdCount > 1 && !reportedDupIds.has(field.domId)) {
+    if (
+      field.domId &&
+      field.duplicateIdCount &&
+      field.duplicateIdCount > 1 &&
+      !reportedDupIds.has(field.domId)
+    ) {
       reportedDupIds.add(field.domId);
       push({
         ruleId: 'duplicate-field-id',
@@ -1119,40 +1150,49 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
             field.overallType === 'EMAIL_ADDRESS' ||
             field.pmRole === 'username');
         const wellIntendedSuggestion = WRONG_AUTOCOMPLETE_SUGGESTIONS[check.normalized];
-        const recommended =
-          wellIntendedSuggestion ??
-          (isLoginIdentityField
-            ? 'username'
-            : (OVERALL_TO_RECOMMENDED_TOKEN[field.overallType ?? ''] ??
-              domHint?.token ??
-              (field.inputType === 'password'
-                ? 'current-password'
-                : field.inputType === 'email'
-                  ? 'email'
-                  : 'username')));
-        const isOff = check.status === 'off';
-        const isGarbage = check.status === 'garbage';
+        let fallbackToken = 'username';
+        if (field.inputType === 'password') fallbackToken = 'current-password';
+        else if (field.inputType === 'email') fallbackToken = 'email';
+
+        let recommended: string;
+        if (wellIntendedSuggestion) {
+          recommended = wellIntendedSuggestion;
+        } else if (isLoginIdentityField) {
+          recommended = 'username';
+        } else {
+          recommended =
+            OVERALL_TO_RECOMMENDED_TOKEN[field.overallType ?? ''] ??
+            domHint?.token ??
+            fallbackToken;
+        }
+
+        const fieldLabel = fieldDisplayLabel(field);
+        let title: string;
+        let explanation: string;
+        if (check.status === 'off') {
+          title = `autocomplete="off" on "${fieldLabel}"`;
+          explanation =
+            'Chrome ignores autocomplete="off" on most sign-in, address, and payment inputs and falls back to heuristics or server predictions. Set an explicit standard token for user data fields.';
+        } else if (check.status === 'garbage') {
+          title = `Non-standard suppression value autocomplete="${check.normalized}" on "${fieldLabel}"`;
+          explanation = `Invented tokens like "${check.normalized}" are ignored as unrecognised values and force heuristic fallbacks. Use a standard WHATWG token for user fields.`;
+        } else if (wellIntendedSuggestion) {
+          title = `Non-standard autocomplete="${check.normalized}" on "${fieldLabel}" (use "${wellIntendedSuggestion}")`;
+          explanation = `"${check.normalized}" is not a standard WHATWG autocomplete token. Use "${wellIntendedSuggestion}" instead so Chrome recognises the field deterministically.`;
+        } else {
+          title = `Invalid autocomplete="${check.normalized}" on "${fieldLabel}"`;
+          explanation = `"${check.normalized}" is not a valid WHATWG autocomplete token (for example, combining two field types like "username email" is invalid). Chrome silently ignores the attribute and guesses via heuristics.`;
+        }
+
         push({
           ruleId: 'missing-or-unrecognised-autocomplete',
           stage: 'classified',
           severity: check.status === 'invalid' ? 'error' : 'warning',
           owner: 'site',
           fieldKey: field.key,
-          fieldLabel: fieldDisplayLabel(field),
-          title: isOff
-            ? `autocomplete="off" on "${fieldDisplayLabel(field)}"`
-            : isGarbage
-              ? `Non-standard suppression value autocomplete="${check.normalized}" on "${fieldDisplayLabel(field)}"`
-              : wellIntendedSuggestion
-                ? `Non-standard autocomplete="${check.normalized}" on "${fieldDisplayLabel(field)}" (use "${wellIntendedSuggestion}")`
-                : `Invalid autocomplete="${check.normalized}" on "${fieldDisplayLabel(field)}"`,
-          explanation: isOff
-            ? 'Chrome ignores autocomplete="off" on most sign-in, address, and payment inputs and falls back to heuristics or server predictions. Set an explicit standard token for user data fields.'
-            : isGarbage
-              ? `Invented tokens like "${check.normalized}" are ignored as unrecognised values and force heuristic fallbacks. Use a standard WHATWG token for user fields.`
-              : wellIntendedSuggestion
-                ? `"${check.normalized}" is not a standard WHATWG autocomplete token. Use "${wellIntendedSuggestion}" instead so Chrome recognises the field deterministically.`
-                : `"${check.normalized}" is not a valid WHATWG autocomplete token (for example, combining two field types like "username email" is invalid). Chrome silently ignores the attribute and guesses via heuristics.`,
+          fieldLabel,
+          title,
+          explanation,
           fixSnippet: `<input name="${suggestFieldName(field, recommended)}" type="${field.inputType ?? 'text'}" autocomplete="${recommended}">`,
           docUrl: DOCS.autocompleteAttr.url,
           docLabel: DOCS.autocompleteAttr.label,
@@ -1288,9 +1328,12 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
     }
 
     const violations: string[] = [];
-    const involvedField = nonPwWithPwToken[0] ?? usernameFields[1] ?? currentPwFields[1] ?? newPwFields[2];
+    const involvedField =
+      nonPwWithPwToken[0] ?? usernameFields[1] ?? currentPwFields[1] ?? newPwFields[2];
     if (usernameFields.length > 1) {
-      violations.push(`${usernameFields.length} inputs have autocomplete="username" (max 1 allowed)`);
+      violations.push(
+        `${usernameFields.length} inputs have autocomplete="username" (max 1 allowed)`,
+      );
     }
     if (currentPwFields.length > 1) {
       violations.push(
@@ -1298,7 +1341,9 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
       );
     }
     if (newPwFields.length > 2) {
-      violations.push(`${newPwFields.length} inputs have autocomplete="new-password" (max 2 allowed)`);
+      violations.push(
+        `${newPwFields.length} inputs have autocomplete="new-password" (max 2 allowed)`,
+      );
     }
     for (const bad of nonPwWithPwToken) {
       violations.push(
@@ -1359,26 +1404,37 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
     for (const mod of field.jsModifications) {
       const cleared = mod.newStructure.length === 0 && mod.oldStructure.length > 0;
       const truncated = !cleared && mod.newStructure.length < mod.oldStructure.length;
-      const severity: Severity = cleared ? 'error' : truncated ? 'warning' : 'info';
-      const isPhone =
-        field.inputType === 'tel' || field.overallType?.startsWith('PHONE_');
+      let severity: Severity = 'info';
+      if (cleared) severity = 'error';
+      else if (truncated) severity = 'warning';
+
+      const isPhone = field.inputType === 'tel' || field.overallType?.startsWith('PHONE_');
+      const fieldLabel = fieldDisplayLabel(field);
+      const phoneHint = isPhone
+        ? ' For local phone inputs with maxlength="10", use autocomplete="tel-national" instead of "tel".'
+        : '';
+      let title: string;
+      let explanation: string;
+      if (cleared) {
+        title = `Page JavaScript cleared "${fieldLabel}" right after autofill`;
+        explanation = `Right after Chrome autofilled "${fieldLabel}" (value shape '${mod.oldStructure}'), site JavaScript reset it to empty (''). Check input/change event handlers and framework controlled-input state.`;
+      } else if (truncated) {
+        title = `Page JavaScript shortened "${fieldLabel}" after autofill`;
+        explanation = `Site JavaScript shortened the autofilled value from shape '${mod.oldStructure}' (${mod.oldStructure.length} chars) to '${mod.newStructure}' (${mod.newStructure.length} chars).${phoneHint}`;
+      } else {
+        title = `Page JavaScript modified "${fieldLabel}" after autofill`;
+        explanation = `Site JavaScript reformatted the autofilled value from '${mod.oldStructure}' to '${mod.newStructure}'. Verify the formatted value passes form validation.`;
+      }
+
       push({
         ruleId: 'js-clobbered-autofill',
         stage: 'postFillJs',
         severity,
         owner: 'site',
         fieldKey: field.key,
-        fieldLabel: fieldDisplayLabel(field),
-        title: cleared
-          ? `Page JavaScript cleared "${fieldDisplayLabel(field)}" right after autofill`
-          : truncated
-            ? `Page JavaScript shortened "${fieldDisplayLabel(field)}" after autofill`
-            : `Page JavaScript modified "${fieldDisplayLabel(field)}" after autofill`,
-        explanation: cleared
-          ? `Right after Chrome autofilled "${fieldDisplayLabel(field)}" (value shape '${mod.oldStructure}'), site JavaScript reset it to empty (''). Check input/change event handlers and framework controlled-input state.`
-          : truncated
-            ? `Site JavaScript shortened the autofilled value from shape '${mod.oldStructure}' (${mod.oldStructure.length} chars) to '${mod.newStructure}' (${mod.newStructure.length} chars).${isPhone ? ' For local phone inputs with maxlength="10", use autocomplete="tel-national" instead of "tel".' : ''}`
-            : `Site JavaScript reformatted the autofilled value from '${mod.oldStructure}' to '${mod.newStructure}'. Verify the formatted value passes form validation.`,
+        fieldLabel,
+        title,
+        explanation,
         fixSnippet: isPhone
           ? `<input name="${field.name || 'phone'}" type="tel" autocomplete="tel-national">`
           : `// Ensure controlled state syncs from input events instead of resetting the field value on autofill`,
@@ -1429,8 +1485,10 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
       FormAriaLabelledByToNonExistingId: 'unlabelled-field',
       FormAriaLabelledByToNonExistingIdError: 'unlabelled-field',
       FormAutocompleteAttributeEmptyError: 'missing-or-unrecognised-autocomplete',
-      FormInputHasWrongButWellIntendedAutocompleteValueError: 'missing-or-unrecognised-autocomplete',
-      FormInputAssignedAutocompleteValueToIdOrNameAttributeError: 'missing-or-unrecognised-autocomplete',
+      FormInputHasWrongButWellIntendedAutocompleteValueError:
+        'missing-or-unrecognised-autocomplete',
+      FormInputAssignedAutocompleteValueToIdOrNameAttributeError:
+        'missing-or-unrecognised-autocomplete',
     };
     const seenIssueKeys = new Set<string>();
     for (const issue of form.devtoolsIssues) {
@@ -1444,6 +1502,9 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
           (issue.fieldId && (f.domId === issue.fieldId || f.name === issue.fieldId)) ||
           (issue.fieldName && (f.domName === issue.fieldName || f.name === issue.fieldName)),
       );
+      const attrSuffix = issue.violatingNodeAttribute
+        ? ` on attribute "${issue.violatingNodeAttribute}"`
+        : '';
       push({
         ruleId: 'devtools-form-issue',
         stage: issue.errorType.includes('Autocomplete') ? 'classified' : 'parsed',
@@ -1452,9 +1513,7 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
         fieldKey: targetField?.key,
         fieldLabel: targetField ? fieldDisplayLabel(targetField) : issue.labelText,
         title: `Chrome DevTools form issue: ${issue.errorType}`,
-        explanation:
-          issue.detail ||
-          `Chrome DevTools reported ${issue.errorType}${issue.violatingNodeAttribute ? ` on attribute "${issue.violatingNodeAttribute}"` : ''}.`,
+        explanation: issue.detail || `Chrome DevTools reported ${issue.errorType}${attrSuffix}.`,
         docUrl: DOCS.fields.url,
         docLabel: DOCS.fields.label,
         rawLogIds: form.rawLogIds.slice(0, 2),
@@ -1493,27 +1552,31 @@ function computeLifecycleStages(form: FormTimeline, findings: Finding[]): StageS
 
   const parsedFindings = byStage('parsed');
   const hasAbortFinding = parsedFindings.some((f) => f.ruleId === 'aborted-form-parsing');
+  const parsedPlural = parsedFindings.length === 1 ? '' : 's';
+  let parsedDetail = `${form.fields.length} fields`;
+  if (hasAbortFinding) {
+    parsedDetail = 'Parsing aborted';
+  } else if (form.isSyntheticUnowned) {
+    parsedDetail = `${form.fields.length} unowned fields`;
+  } else if (parsedFindings.length > 0) {
+    parsedDetail = `${form.fields.length} fields (${parsedFindings.length} issue${parsedPlural})`;
+  }
   const parsed: StageSummary = {
     key: 'parsed',
     label: 'Parsed',
     state: highestSeverity(parsedFindings),
-    detail: hasAbortFinding
-      ? 'Parsing aborted'
-      : form.isSyntheticUnowned
-        ? `${form.fields.length} unowned fields`
-        : parsedFindings.length > 0
-          ? `${form.fields.length} fields (${parsedFindings.length} issue${parsedFindings.length === 1 ? '' : 's'})`
-          : `${form.fields.length} fields`,
+    detail: parsedDetail,
   };
 
   const classifiedFindings = byStage('classified');
+  const classifiedPlural = classifiedFindings.length === 1 ? '' : 's';
   const classified: StageSummary = {
     key: 'classified',
     label: 'Classified',
     state: form.fields.length === 0 ? 'none' : highestSeverity(classifiedFindings),
     detail:
       classifiedFindings.length > 0
-        ? `${classifiedFindings.length} issue${classifiedFindings.length === 1 ? '' : 's'}`
+        ? `${classifiedFindings.length} issue${classifiedPlural}`
         : 'Types matched',
   };
 
@@ -1524,53 +1587,53 @@ function computeLifecycleStages(form: FormTimeline, findings: Finding[]): StageS
   const skippedCount = form.fields.filter((f) =>
     f.fillAttempts.some((a) => a.status === 'skipped'),
   ).length;
+  let filledState: StageState = 'none';
+  let filledDetail = 'Not triggered';
+  if (form.fillEvents.length > 0) {
+    filledState = filledFindings.length > 0 ? highestSeverity(filledFindings) : 'ok';
+    filledDetail =
+      skippedCount > 0 ? `${filledCount} filled, ${skippedCount} skipped` : `${filledCount} filled`;
+  }
   const filled: StageSummary = {
     key: 'filled',
     label: 'Filled',
-    state:
-      form.fillEvents.length === 0
-        ? 'none'
-        : filledFindings.length > 0
-          ? highestSeverity(filledFindings)
-          : 'ok',
-    detail:
-      form.fillEvents.length === 0
-        ? 'Not triggered'
-        : skippedCount > 0
-          ? `${filledCount} filled, ${skippedCount} skipped`
-          : `${filledCount} filled`,
+    state: filledState,
+    detail: filledDetail,
   };
 
   const jsFindings = byStage('postFillJs');
   const jsMods = form.fields.reduce((acc, f) => acc + f.jsModifications.length, 0);
+  let postFillState: StageState;
+  let postFillDetail: string;
+  if (jsMods > 0) {
+    postFillState = highestSeverity(jsFindings);
+    postFillDetail = `${jsMods} field modified`;
+  } else if (form.fillEvents.length > 0) {
+    postFillState = 'ok';
+    postFillDetail = 'No JS overwrites';
+  } else {
+    postFillState = 'none';
+    postFillDetail = 'No fill recorded';
+  }
   const postFillJs: StageSummary = {
     key: 'postFillJs',
     label: 'Post-fill JS',
-    state: jsMods === 0 ? (form.fillEvents.length > 0 ? 'ok' : 'none') : highestSeverity(jsFindings),
-    detail:
-      jsMods === 0
-        ? form.fillEvents.length > 0
-          ? 'No JS overwrites'
-          : 'No fill recorded'
-        : `${jsMods} field modified`,
+    state: postFillState,
+    detail: postFillDetail,
   };
 
   const savedFindings = byStage('saved');
+  let savedState: StageState = 'none';
+  let savedDetail = 'Not submitted';
+  if (form.submissionEvents.length > 0) {
+    savedState = savedFindings.length > 0 ? highestSeverity(savedFindings) : 'ok';
+    savedDetail = savedFindings.length > 0 ? 'Blocked / dropped' : 'Recorded';
+  }
   const saved: StageSummary = {
     key: 'saved',
     label: 'Saved',
-    state:
-      form.submissionEvents.length === 0
-        ? 'none'
-        : savedFindings.length > 0
-          ? highestSeverity(savedFindings)
-          : 'ok',
-    detail:
-      form.submissionEvents.length === 0
-        ? 'Not submitted'
-        : savedFindings.length > 0
-          ? 'Blocked / dropped'
-          : 'Recorded',
+    state: savedState,
+    detail: savedDetail,
   };
 
   return [parsed, classified, filled, postFillJs, saved];
@@ -1611,7 +1674,6 @@ export function buildFieldDisplaySummaries(diagnosis: FormDiagnosis): FieldDispl
     let htmlHintOk = false;
     if (field.autocompleteAttrPresent === true && field.autocompleteAttr === '') {
       htmlHintLabel = 'autocomplete="" (empty)';
-      htmlHintOk = false;
     } else if (field.autocompleteAttr) {
       const check = validateAutocompleteValue(field.autocompleteAttr);
       htmlHintLabel = `autocomplete="${check.normalized}"`;
@@ -1621,7 +1683,10 @@ export function buildFieldDisplaySummaries(diagnosis: FormDiagnosis): FieldDispl
       field.htmlType !== 'HTML_TYPE_UNSPECIFIED' &&
       field.htmlType !== 'HTML_TYPE_UNRECOGNIZED'
     ) {
-      htmlHintLabel = field.htmlType.replace(/^HTML_TYPE_/, '').toLowerCase().replace(/_/g, '-');
+      htmlHintLabel = field.htmlType
+        .replace(/^HTML_TYPE_/, '')
+        .toLowerCase()
+        .replace(/_/g, '-');
       htmlHintOk = true;
     } else if (field.pmRole) {
       htmlHintLabel = 'None logged';

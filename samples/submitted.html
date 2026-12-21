@@ -9,7 +9,10 @@
   <body>
     <nav><a href="./index.html">&larr; All sample pages</a></nav>
     <h1>Form submitted</h1>
-    <p id="status">The form posted cleanly (303 redirect). Check your Chrome internals log for submission and save/import events.</p>
+    <p id="status">
+      The form posted cleanly (303 redirect). Check your Chrome internals log for submission and
+      save/import events.
+    </p>
     <script>
       const from = new URLSearchParams(location.search).get('from');
       if (from) {

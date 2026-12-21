@@ -36,8 +36,13 @@ function parsePmFieldLine(line: string, index: number, rawLogId: string): FieldR
   const acMatch = rest.match(/\bautocomplete=([^,\s]+)/);
   // Chrome encodes spaces in autocomplete attributes as underscores in GPM logs (e.g. username_email)
   const autocompleteAttr = acMatch?.[1];
-  const isVisible = /\bvisible\b/.test(rest) ? true : /\binvisible\b/.test(rest) ? false : undefined;
-  const isEmpty = /\bempty\b/.test(rest) ? true : /\bnon-empty\b/.test(rest) ? false : undefined;
+  let isVisible: boolean | undefined;
+  if (/\bvisible\b/.test(rest)) isVisible = true;
+  else if (/\binvisible\b/.test(rest)) isVisible = false;
+
+  let isEmpty: boolean | undefined;
+  if (/\bempty\b/.test(rest)) isEmpty = true;
+  else if (/\bnon-empty\b/.test(rest)) isEmpty = false;
 
   const serverType = rest.match(/Server Type=\s*([^,\n]+)/i)?.[1]?.trim();
   const allPredRaw = rest.match(/All Server Predictions=\s*\[([^\]]*)\]/i)?.[1];
@@ -48,11 +53,14 @@ function parsePmFieldLine(line: string, index: number, rawLogId: string): FieldR
         .filter(Boolean)
     : undefined;
 
-  const key = rendererId
-    ? `rid::${rendererId}`
-    : sig
-      ? `sig:${sig}:${index}`
-      : `idx:${index}:${name}`;
+  let key: string;
+  if (rendererId) {
+    key = `rid::${rendererId}`;
+  } else if (sig) {
+    key = `sig:${sig}:${index}`;
+  } else {
+    key = `idx:${index}:${name}`;
+  }
 
   return {
     key,
@@ -104,12 +112,13 @@ function parsePmFormBlock(text: string, rawLogId: string): ParsedPmFormBlock | n
       if (f) fields.push(f);
       continue;
     }
-    const kvMatch = line.match(/^([^:]+):\s*(.*)$/);
-    if (!kvMatch) continue;
-    const k = kvMatch[1]!.trim().toLowerCase();
-    const v = kvMatch[2]!.trim();
+    const colonIdx = line.indexOf(':');
+    if (colonIdx <= 0) continue;
+    const k = line.slice(0, colonIdx).trim().toLowerCase();
+    const v = line.slice(colonIdx + 1).trim();
     if (k === 'signature of form') formSignature = normalizeSignature(v);
-    else if (k === 'alternative signature of form') alternativeFormSignature = normalizeSignature(v);
+    else if (k === 'alternative signature of form')
+      alternativeFormSignature = normalizeSignature(v);
     else if (k === 'structural signature of form') structuralFormSignature = normalizeSignature(v);
     else if (k === 'origin' || k === 'main frame origin') {
       if (v && origin === 'unknown') origin = extractOrigin(v);
@@ -135,7 +144,10 @@ function parsePmFormBlock(text: string, rawLogId: string): ParsedPmFormBlock | n
   };
 }
 
-function parsePmOutputBlock(text: string, rawLogId: string): {
+function parsePmOutputBlock(
+  text: string,
+  rawLogId: string,
+): {
   origin: string;
   actionUrl?: string;
   output: PasswordManagerParseOutput;
@@ -172,7 +184,8 @@ function mergePmField(existing: FieldRecord, incoming: FieldRecord): void {
   if (incoming.rendererId && !existing.rendererId) existing.rendererId = incoming.rendererId;
   if (incoming.name && !existing.name) existing.name = incoming.name;
   if (incoming.inputType && !existing.inputType) existing.inputType = incoming.inputType;
-  if (incoming.autocompleteAttr !== undefined) existing.autocompleteAttr = incoming.autocompleteAttr;
+  if (incoming.autocompleteAttr !== undefined)
+    existing.autocompleteAttr = incoming.autocompleteAttr;
   if (incoming.isVisible !== undefined) existing.isVisible = incoming.isVisible;
   if (incoming.isEmpty !== undefined) existing.isEmpty = incoming.isEmpty;
   if (incoming.serverType) existing.serverType = incoming.serverType;
@@ -249,7 +262,8 @@ export function parsePasswordManagerInternalsDocument(
 
     const formBlock = parsePmFormBlock(text, rawLogId);
     if (formBlock) {
-      const key = `${currentMarker.index}|${formBlock.origin}|${formBlock.formSignature ?? `rid:${formBlock.formRendererId ?? 'unknown'}`}`;
+      const formIdPart = formBlock.formSignature ?? `rid:${formBlock.formRendererId ?? 'unknown'}`;
+      const key = `${currentMarker.index}|${formBlock.origin}|${formIdPart}`;
       let form = formMap.get(key);
       if (!form) {
         form = {
@@ -302,8 +316,7 @@ export function parsePasswordManagerInternalsDocument(
     const outBlock = parsePmOutputBlock(text, rawLogId);
     if (outBlock) {
       const target =
-        lastParsedForm ??
-        currentMarker.forms.find((f) => f.origin === outBlock.origin);
+        lastParsedForm ?? currentMarker.forms.find((f) => f.origin === outBlock.origin);
       if (target) {
         target.pmParsingOutput = outBlock.output;
         applyOutputRoles(target, outBlock.output);

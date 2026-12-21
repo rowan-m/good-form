@@ -93,11 +93,14 @@ function parseFieldTable(fieldTable: Element, fieldIndex: number, rawLogId: stri
   const isFocusableRaw = (kv.get('is focusable') ?? '').toLowerCase();
   const isEmptyRaw = (kv.get('is empty') ?? '').toLowerCase();
 
-  const key = ids.rendererId
-    ? `rid:${ids.hostFrame ?? ''}:${ids.rendererId}`
-    : sig
-      ? `sig:${sig}:${fieldIndex}`
-      : `idx:${fieldIndex}:${name}`;
+  let key: string;
+  if (ids.rendererId) {
+    key = `rid:${ids.hostFrame ?? ''}:${ids.rendererId}`;
+  } else if (sig) {
+    key = `sig:${sig}:${fieldIndex}`;
+  } else {
+    key = `idx:${fieldIndex}:${name}`;
+  }
 
   return {
     key,
@@ -240,7 +243,8 @@ function mergeField(existing: FieldRecord, incoming: FieldRecord): void {
   if (incoming.label && !existing.label) existing.label = incoming.label;
   if (incoming.placeholder) existing.placeholder = incoming.placeholder;
   if (incoming.inputType) existing.inputType = incoming.inputType;
-  if (incoming.autocompleteAttr !== undefined) existing.autocompleteAttr = incoming.autocompleteAttr;
+  if (incoming.autocompleteAttr !== undefined)
+    existing.autocompleteAttr = incoming.autocompleteAttr;
   if (incoming.isVisible !== undefined) existing.isVisible = incoming.isVisible;
   if (incoming.isFocusable !== undefined) existing.isFocusable = incoming.isFocusable;
   if (incoming.isEmpty !== undefined) existing.isEmpty = incoming.isEmpty;
@@ -261,7 +265,8 @@ function findOrCreateForm(
   parsed: ParsedFormDiv,
   rawLogId: string,
 ): FormTimeline {
-  const formKey = `${bucket.index}|${parsed.origin}|${parsed.formSignature ?? `rid:${parsed.formRendererId ?? 'unknown'}`}|${parsed.formRendererId ?? ''}`;
+  const formIdPart = parsed.formSignature ?? `rid:${parsed.formRendererId ?? 'unknown'}`;
+  const formKey = `${bucket.index}|${parsed.origin}|${formIdPart}|${parsed.formRendererId ?? ''}`;
   let form =
     formMap.get(formKey) ??
     (parsed.formRendererId
@@ -308,9 +313,16 @@ function findOrCreateForm(
     }
     const existing = form.fields.find(
       (x) =>
-        (f.rendererId && x.rendererId === f.rendererId && (!f.hostFrame || !x.hostFrame || x.hostFrame === f.hostFrame)) ||
-        (f.fieldSignature && x.fieldSignature === f.fieldSignature && x.fieldIndex === f.fieldIndex) ||
-        (!f.rendererId && !f.fieldSignature && f.fieldIndex !== undefined && x.fieldIndex === f.fieldIndex),
+        (f.rendererId &&
+          x.rendererId === f.rendererId &&
+          (!f.hostFrame || !x.hostFrame || x.hostFrame === f.hostFrame)) ||
+        (f.fieldSignature &&
+          x.fieldSignature === f.fieldSignature &&
+          x.fieldIndex === f.fieldIndex) ||
+        (!f.rendererId &&
+          !f.fieldSignature &&
+          f.fieldIndex !== undefined &&
+          x.fieldIndex === f.fieldIndex),
     );
     if (existing) {
       mergeField(existing, f);
@@ -371,11 +383,7 @@ export function parseAutofillInternalsDocument(doc: Document, fileName?: string)
     };
 
     // 1. ParsedForms & ProcessingServerData
-    if (
-      message === 'ParsedForms' ||
-      message === 'ProcessingServerData' ||
-      scope === 'Parsing'
-    ) {
+    if (message === 'ParsedForms' || message === 'ProcessingServerData' || scope === 'Parsing') {
       if (message === 'LocalHeuristicRegExMatched') {
         const kv = new Map<string, string>();
         const tbl = el.querySelector('table');
@@ -487,7 +495,8 @@ export function parseAutofillInternalsDocument(doc: Document, fileName?: string)
               const fullRow = rowText.join(' | ');
               let attempt: FieldFillAttempt;
               if (cells.length === 1 && /Fillable/i.test(fullRow)) {
-                const filled = /has value:\s*[01]->1/i.test(fullRow) || /autofilled:\s*[01]->1/i.test(fullRow);
+                const filled =
+                  /has value:\s*[01]->1/i.test(fullRow) || /autofilled:\s*[01]->1/i.test(fullRow);
                 attempt = {
                   fillingProduct,
                   isRefill,
@@ -502,10 +511,18 @@ export function parseAutofillInternalsDocument(doc: Document, fileName?: string)
                   .filter((t) => t !== skippedCell)
                   .join(' ')
                   .trim();
+                let status: FieldFillAttempt['status'];
+                if (skippedCell) {
+                  status = 'skipped';
+                } else if (/Fillable/i.test(fullRow)) {
+                  status = 'filled';
+                } else {
+                  status = 'failed';
+                }
                 attempt = {
                   fillingProduct,
                   isRefill,
-                  status: skippedCell ? 'skipped' : /Fillable/i.test(fullRow) ? 'filled' : 'failed',
+                  status,
                   skipReason: skippedCell?.replace(/^Skipped:\s*/i, '').trim(),
                   detail: extraDetail || fullRow,
                   rawLogId,
@@ -544,8 +561,12 @@ export function parseAutofillInternalsDocument(doc: Document, fileName?: string)
         for (const form of currentMarker.forms) {
           const field = form.fields.find(
             (f) =>
-              (ids.rendererId && f.rendererId === ids.rendererId && (!ids.hostFrame || f.hostFrame === ids.hostFrame)) ||
-              (kv.get('name') && f.name === kv.get('name') && form.formRendererId === ids.hostFormRendererId),
+              (ids.rendererId &&
+                f.rendererId === ids.rendererId &&
+                (!ids.hostFrame || f.hostFrame === ids.hostFrame)) ||
+              (kv.get('name') &&
+                f.name === kv.get('name') &&
+                form.formRendererId === ids.hostFormRendererId),
           );
           if (field) {
             field.jsModifications.push({

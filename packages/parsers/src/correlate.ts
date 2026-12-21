@@ -87,14 +87,17 @@ function mergeFieldsIntoTarget(
 
   usedTargetKeys.add(existing.key);
 
-  if (incoming.autocompleteAttr !== undefined) {
-    if (existing.autocompleteAttr === undefined) {
-      existing.autocompleteAttr = incoming.autocompleteAttr;
-    } else if (!existing.autocompleteAttr && incoming.autocompleteAttr) {
-      existing.autocompleteAttr = incoming.autocompleteAttr;
-    }
+  if (
+    incoming.autocompleteAttr !== undefined &&
+    (existing.autocompleteAttr === undefined ||
+      (!existing.autocompleteAttr && incoming.autocompleteAttr))
+  ) {
+    existing.autocompleteAttr = incoming.autocompleteAttr;
   }
-  if (incoming.autocompleteAttrPresent !== undefined && existing.autocompleteAttrPresent === undefined) {
+  if (
+    incoming.autocompleteAttrPresent !== undefined &&
+    existing.autocompleteAttrPresent === undefined
+  ) {
     existing.autocompleteAttrPresent = incoming.autocompleteAttrPresent;
   }
   if (incoming.inputType && !existing.inputType) existing.inputType = incoming.inputType;
@@ -116,8 +119,10 @@ function mergeFieldsIntoTarget(
 
   // Merge DOM-sourced metadata
   if (incoming.domId !== undefined && existing.domId === undefined) existing.domId = incoming.domId;
-  if (incoming.domName !== undefined && existing.domName === undefined) existing.domName = incoming.domName;
-  if (incoming.hasDomId !== undefined && existing.hasDomId === undefined) existing.hasDomId = incoming.hasDomId;
+  if (incoming.domName !== undefined && existing.domName === undefined)
+    existing.domName = incoming.domName;
+  if (incoming.hasDomId !== undefined && existing.hasDomId === undefined)
+    existing.hasDomId = incoming.hasDomId;
   if (incoming.hasDomName !== undefined && existing.hasDomName === undefined) {
     existing.hasDomName = incoming.hasDomName;
   }

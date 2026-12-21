@@ -1,7 +1,4 @@
-export type LogSourceKind =
-  | 'autofill-internals'
-  | 'password-manager-internals'
-  | 'dom-snapshot';
+export type LogSourceKind = 'autofill-internals' | 'password-manager-internals' | 'dom-snapshot';
 
 export interface DomLabelSnapshot {
   text: string;
@@ -127,10 +124,7 @@ export interface JsModification {
 }
 
 export type PasswordManagerRole =
-  | 'username'
-  | 'password'
-  | 'new-password'
-  | 'confirmation-password';
+  'username' | 'password' | 'new-password' | 'confirmation-password';
 
 export interface FieldRecord {
   key: string;

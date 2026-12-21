@@ -4,7 +4,7 @@
 
 ## Setup
 
-You need **Node.js 22 or newer** (tested in CI on Node 22) and **desktop Chrome** if you want to capture live browser internals logs. Static HTML and DOM snapshot checks run in Node alone.
+You need **Node.js 22.13 or newer** (tested in CI on Node 24) and **desktop Chrome** if you want to capture live browser internals logs. Static HTML and DOM snapshot checks run in Node alone.
 
 `good-form` is not yet published to npm. Clone the repository, install dependencies, and build the workspace packages from source:
 
@@ -50,11 +50,11 @@ Browse `http://127.0.0.1:4174/` to test the rest of the five clean reference for
 
 Choose what to capture based on the failure you are seeing. You can load one file on its own or combine multiple files into a single correlated session.
 
-| Failure you are observing | What to capture |
-| --- | --- |
-| Address or card will not fill, skips fields, or JS clears values | `chrome://autofill-internals` export + DOM snapshot |
-| Password Manager will not offer, fill, or save credentials | `chrome://password-manager-internals` export + DOM snapshot |
-| Broken labels, missing `name`/`id`, or form inside an SPA modal | DOM snapshot (or `--html` for static pages) |
+| Failure you are observing                                        | What to capture                                             |
+| ---------------------------------------------------------------- | ----------------------------------------------------------- |
+| Address or card will not fill, skips fields, or JS clears values | `chrome://autofill-internals` export + DOM snapshot         |
+| Password Manager will not offer, fill, or save credentials       | `chrome://password-manager-internals` export + DOM snapshot |
+| Broken labels, missing `name`/`id`, or form inside an SPA modal  | DOM snapshot (or `--html` for static pages)                 |
 
 ### 1. Capture live Chrome internals logs
 
@@ -118,33 +118,34 @@ Logs: dom-snapshot
 ## Initial capture
 
 ### broken-login-autocomplete (https://example.com)
+
 _Parsed: 2 fields | Classified: 2 issues | Filled: Not triggered | Post-fill JS: No fill recorded | Saved: Not submitted_
 
 - **[ERROR · Site fix] Invalid autocomplete="username email" on "Email (autocomplete="username email") (email)"**
   "username email" is not a valid WHATWG autocomplete token (for example, combining two field types like "username email" is invalid). Chrome silently ignores the attribute and guesses via heuristics.
   ```html
-  <input name="email" type="email" autocomplete="username">
+  <input name="email" type="email" autocomplete="username" />
   ```
   Docs: https://developer.mozilla.org/en-US/docs/Web/HTML/Attributes/autocomplete
 
-| Field | HTML hint | Chrome guess | Fill outcome |
-| --- | --- | --- | --- |
-| Email (autocomplete="username email") | autocomplete="username email" | DOM: email | Not triggered |
-| Password (autocomplete="off") | autocomplete="off" | DOM: current-password | Not triggered |
+| Field                                 | HTML hint                     | Chrome guess          | Fill outcome  |
+| ------------------------------------- | ----------------------------- | --------------------- | ------------- |
+| Email (autocomplete="username email") | autocomplete="username email" | DOM: email            | Not triggered |
+| Password (autocomplete="off")         | autocomplete="off"            | DOM: current-password | Not triggered |
 ````
 
 ### Lifecycle stages, severities, and ownership tags
 
 Each form reports five stages in order: **Parsed**, **Classified**, **Filled**, **Post-fill JS**, and **Saved**. Stages that require browser runtime logs show `Not triggered`, `No fill recorded`, or `Not submitted` when you only pass a DOM snapshot or `--html`.
 
-| Tag | Meaning |
-| --- | --- |
-| `ERROR` | Broken HTML, invalid token, broken Password Manager invariant, blocked fill, or JS clearing a value. |
-| `WARNING` | Missing semantic hints, unstable IDs, heuristic fallback risk, section mismatch, or JS shortening a value. |
-| `INFO` | Advisory detail such as `aria-label` without a visible `<label>`, pre-filled skip, or JS reformatting. |
-| `Site fix` | Change required in the website's HTML, attributes, iframe policy, or JavaScript. |
-| `Browser behaviour` | Expected browser separation (for example, Chrome separating credit card fills from address fills). |
-| `Check` | Needs manual confirmation (such as pre-filled values, user-modified fields, or save suppression). |
+| Tag                 | Meaning                                                                                                    |
+| ------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `ERROR`             | Broken HTML, invalid token, broken Password Manager invariant, blocked fill, or JS clearing a value.       |
+| `WARNING`           | Missing semantic hints, unstable IDs, heuristic fallback risk, section mismatch, or JS shortening a value. |
+| `INFO`              | Advisory detail such as `aria-label` without a visible `<label>`, pre-filled skip, or JS reformatting.     |
+| `Site fix`          | Change required in the website's HTML, attributes, iframe policy, or JavaScript.                           |
+| `Browser behaviour` | Expected browser separation (for example, Chrome separating credit card fills from address fills).         |
+| `Check`             | Needs manual confirmation (such as pre-filled values, user-modified fields, or save suppression).          |
 
 ## CLI and automation workflows
 
@@ -188,39 +189,39 @@ Usage: good-form <input1> [input2 ...] [options]
 
 Positional arguments accept any combination of `chrome://autofill-internals` HTML exports, `chrome://password-manager-internals` HTML exports, and `good-form-dom-snapshot` JSON files.
 
-| Option | Description |
-| --- | --- |
-| `--html <page.html>` | Inspect a static HTML file directly as a DOM snapshot (repeatable). |
-| `--url <url>` | URL or origin label applied to static `--html` inputs (defaults to `file://<path>`). |
-| `--print-collector` | Print the self-contained browser JS DOM snapshot collector snippet to stdout. |
-| `--format <markdown\|json>` | Output format. Defaults to `markdown`. |
-| `--marker <N>` | Filter Markdown output to marker index `N` (`0` is initial capture; `1+` match **Add Marker** clicks). |
-| `--diff <A:B>` | Compare marker `A` against marker `B` (for example `--diff 1:2`) for resolved, remaining, and new findings. |
-| `--include-noise` | Include hidden, empty, or CAPTCHA-only background forms in Markdown output (hidden by default). |
-| `-h`, `--help` | Show CLI usage help. |
+| Option                      | Description                                                                                                 |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `--html <page.html>`        | Inspect a static HTML file directly as a DOM snapshot (repeatable).                                         |
+| `--url <url>`               | URL or origin label applied to static `--html` inputs (defaults to `file://<path>`).                        |
+| `--print-collector`         | Print the self-contained browser JS DOM snapshot collector snippet to stdout.                               |
+| `--format <markdown\|json>` | Output format. Defaults to `markdown`.                                                                      |
+| `--marker <N>`              | Filter Markdown output to marker index `N` (`0` is initial capture; `1+` match **Add Marker** clicks).      |
+| `--diff <A:B>`              | Compare marker `A` against marker `B` (for example `--diff 1:2`) for resolved, remaining, and new findings. |
+| `--include-noise`           | Include hidden, empty, or CAPTCHA-only background forms in Markdown output (hidden by default).             |
+| `-h`, `--help`              | Show CLI usage help.                                                                                        |
 
 ## What good-form checks
 
 All 16 diagnostic rules are deterministic and grouped across the five lifecycle stages.
 
-| Stage | Rule ID | Input source | What it catches |
-| --- | --- | --- | --- |
-| Parsed | `aborted-form-parsing` | Autofill internals | Chrome aborted parsing (for example, too few recognisable fields for local heuristics). |
-| Parsed | `unowned-synthetic-form` | Any | Controls outside a `<form>` merge into one synthetic page form and lose submit hints. |
-| Parsed | `unlinked-label` | DOM / HTML | Empty `for=""`, `for` matching `name` or missing `id`, non-labelable target, unlinked `<label>`, or `<label>` over buttons. |
-| Parsed | `unlabelled-field` | DOM / HTML | Broken `aria-labelledby` IDs, placeholder-only inputs, or `aria-label` without a visible `<label>`. |
-| Parsed | `duplicate-field-id` | DOM / HTML | Duplicate `id` values breaking `<label for>`, ARIA links, and field disambiguation. |
-| Parsed | `missing-field-name-or-id` | Any | Control sets neither `id` nor `name`, collapsing field signatures and omitting it from `FormData`. |
-| Parsed | `missing-field-name` | DOM / HTML | Control sets `id` but omits `name`, excluding it from submission and tying signatures to `id`. |
-| Parsed | `unstable-field-identifier` | Any | Generated `id` or `name` (such as React `useId()` `:r0:`/`«r0»` or UUIDs) breaking server predictions. |
-| Parsed | `duplicate-field-signature` | Any | Multiple non-radio/checkbox controls sharing one Chrome signature or duplicate `name`. |
-| Classified | `missing-or-unrecognised-autocomplete` | Any | Empty `autocomplete=""`, invalid tokens (`username email`), non-standard aliases (`phone`, `zip`, `cvv`), `off`, or missing user-data tokens. |
-| Classified | `heuristic-misfire` | Internals logs | Numeric OTP/2FA input misclassified as card CVC, or login username matching Address `EMAIL_ADDRESS` heuristics. |
-| Classified | `gpm-autocomplete-invariants-broken` | Password internals or DOM / HTML | Password Manager limits broken (>1 `username`, >1 `current-password`, >2 `new-password`, or password token on non-password input). |
-| Parsed / Classified | `devtools-form-issue` | DOM snapshot (`devtoolsIssues`) | Any CDP DevTools `FormIssues` entry not already covered by the rules above. |
-| Filled | `field-skipped-on-fill` | Autofill internals | Field skipped due to cross-origin iframe policy (`allow="shared-autofill"`), section mismatch, hidden control, user edit, or pre-filled value. |
-| Post-fill JS | `js-clobbered-autofill` | Autofill internals | Site JavaScript cleared, shortened (for example, `maxlength="10"` phone field without `tel-national`), or reformatted an autofilled value. |
-| Saved | `save-or-import-blocked` | Internals logs | Suppressed autofill suggestions, failed address profile import, disabled card upload, or Password Manager save drop. |
+| Stage               | Rule ID                                | Input source                     | What it catches                                                                                                                                |
+| ------------------- | -------------------------------------- | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Parsed              | `aborted-form-parsing`                 | Autofill internals               | Chrome aborted parsing (for example, too few recognisable fields for local heuristics).                                                        |
+| Parsed              | `unowned-synthetic-form`               | Any                              | Controls outside a `<form>` merge into one synthetic page form and lose submit hints.                                                          |
+| Parsed              | `unlinked-label`                       | DOM / HTML                       | Empty `for=""`, `for` matching `name` or missing `id`, non-labelable target, unlinked `<label>`, or `<label>` over buttons.                    |
+| Parsed              | `unlabelled-field`                     | DOM / HTML                       | Broken `aria-labelledby` IDs, placeholder-only inputs, or `aria-label` without a visible `<label>`.                                            |
+| Parsed              | `duplicate-field-id`                   | DOM / HTML                       | Duplicate `id` values breaking `<label for>`, ARIA links, and field disambiguation.                                                            |
+| Parsed              | `missing-field-name-or-id`             | Any                              | Control sets neither `id` nor `name`, collapsing field signatures and omitting it from `FormData`.                                             |
+| Parsed              | `missing-field-name`                   | DOM / HTML                       | Control sets `id` but omits `name`, excluding it from submission and tying signatures to `id`.                                                 |
+| Parsed              | `unstable-field-identifier`            | Any                              | Generated `id` or `name` (such as React `useId()` `:r0:`/`«r0»` or UUIDs) breaking server predictions.                                         |
+| Parsed              | `duplicate-field-signature`            | Any                              | Multiple non-radio/checkbox controls sharing one Chrome signature or duplicate `name`.                                                         |
+| Classified          | `missing-or-unrecognised-autocomplete` | Any                              | Empty `autocomplete=""`, invalid tokens (`username email`), non-standard aliases (`phone`, `zip`, `cvv`), `off`, or missing user-data tokens.  |
+| Classified          | `heuristic-misfire`                    | Internals logs                   | Numeric OTP/2FA input misclassified as card CVC, or login username matching Address `EMAIL_ADDRESS` heuristics.                                |
+| Classified          | `gpm-autocomplete-invariants-broken`   | Password internals or DOM / HTML | Password Manager limits broken (>1 `username`, >1 `current-password`, >2 `new-password`, or password token on non-password input).             |
+| Parsed / Classified | `devtools-form-issue`                  | DOM snapshot (`devtoolsIssues`)  | Any CDP DevTools `FormIssues` entry not already covered by the rules above.                                                                    |
+| Filled              | `field-skipped-on-fill`                | Autofill internals               | Field skipped due to cross-origin iframe policy (`allow="shared-autofill"`), section mismatch, hidden control, user edit, or pre-filled value. |
+| Post-fill JS        | `js-clobbered-autofill`                | Autofill internals               | Site JavaScript cleared, shortened (for example, `maxlength="10"` phone field without `tel-national`), or reformatted an autofilled value.     |
+| Saved               | `save-or-import-blocked`               | Internals logs                   | Suppressed autofill suggestions, failed address profile import, disabled card upload, or Password Manager save drop.                           |
 
 ### Reference specifications and guides
 
@@ -236,21 +237,29 @@ All 16 diagnostic rules are deterministic and grouped across the five lifecycle 
 
 ## Packages and development
 
-| Path | Package | Role |
-| --- | --- | --- |
-| `packages/parsers` | `@good-form/parsers` | TypeScript parsers for Chrome internals exports, DOM/DevTools snapshots, collector snippet, and session correlation. |
+| Path                   | Package                  | Role                                                                                                                    |
+| ---------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| `packages/parsers`     | `@good-form/parsers`     | TypeScript parsers for Chrome internals exports, DOM/DevTools snapshots, collector snippet, and session correlation.    |
 | `packages/diagnostics` | `@good-form/diagnostics` | Deterministic diagnostic rules, plain-English explanations, fix snippets, marker diffing, and Markdown/JSON formatters. |
-| `packages/cli` | `@good-form/cli` | Node CLI (`good-form`) for terminal, script, and CI workflows. |
-| `apps/web` | `@good-form/web` | Client-side Lit + Vite web interface. |
-| `samples/` | (none) | Five clean reference forms, seven broken forms, and a zero-dependency local HTTP server. |
+| `packages/cli`         | `@good-form/cli`         | Node CLI (`good-form`) for terminal, script, and CI workflows.                                                          |
+| `apps/web`             | `@good-form/web`         | Client-side Lit + Vite web interface.                                                                                   |
+| `samples/`             | (none)                   | Five clean reference forms, seven broken forms, and a zero-dependency local HTTP server.                                |
 
 Run verification checks from the repository root:
 
 ```bash
-npm run build      # Build parsers, diagnostics, cli, and web
-npm run typecheck  # Type-check all workspaces
-npm test           # Run Vitest unit tests once
-npm run test:watch # Run Vitest in watch mode
+npm run check         # Run formatting, ESLint, SonarJS, security lint, typecheck, depcruise, build, and tests
+npm run format        # Auto-format files with Prettier
+npm run lint          # Run ESLint (TypeScript + JS rules)
+npm run lint:sonar    # Run SonarJS static analysis
+npm run lint:security # Run security and DOM-sanitisation ESLint rules
+npm run depcruise     # Validate module boundaries and dependency rules
+npm run build         # Build parsers, diagnostics, cli, and web
+npm run typecheck     # Type-check all workspaces
+npm test              # Run Vitest unit tests once
+npm run test:coverage # Run Vitest with V8 coverage report
+npm run test:watch    # Run Vitest in watch mode
+npm run audit:node    # Fail on moderate+ npm dependency vulnerabilities
 ```
 
 ## License

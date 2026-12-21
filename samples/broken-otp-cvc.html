@@ -15,9 +15,21 @@
     </p>
     <p>Compare with <a href="./otp-good.html">Good: One-time verification code</a>.</p>
 
-    <form id="broken-otp-cvc-form" name="broken-otp-cvc-form" method="post" action="/submitted?from=broken-otp-cvc">
+    <form
+      id="broken-otp-cvc-form"
+      name="broken-otp-cvc-form"
+      method="post"
+      action="/submitted?from=broken-otp-cvc"
+    >
       <label for="security_code">Verification code (4 digits, no autocomplete)</label>
-      <input id="security_code" name="security_code" type="text" inputmode="numeric" maxlength="4" placeholder="Security code" />
+      <input
+        id="security_code"
+        name="security_code"
+        type="text"
+        inputmode="numeric"
+        maxlength="4"
+        placeholder="Security code"
+      />
 
       <button type="submit">Verify code</button>
     </form>

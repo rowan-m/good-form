@@ -2,10 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import {
-  parseInternalsSessionNode,
-  parsePageHtmlAsDomSnapshotNode,
-} from '@good-form/parsers/node';
+import { parseInternalsSessionNode, parsePageHtmlAsDomSnapshotNode } from '@good-form/parsers/node';
 import {
   diagnoseSession,
   diffMarkers,
@@ -35,7 +32,7 @@ describe('@good-form/diagnostics (Chrome 158 dual-log fixtures)', () => {
     ]);
 
     const diagnosis = diagnoseSession(session);
-    expect(diagnosis.markers.length).toBe(2);
+    expect(diagnosis.markers).toHaveLength(2);
 
     const brokenMarker = diagnosis.markers[0]!;
     const brokenRuleIds = new Set(
@@ -83,7 +80,7 @@ describe('@good-form/diagnostics (Chrome 158 dual-log fixtures)', () => {
     const diff = diffMarkers(diagnosis.markers[0]!, diagnosis.markers[1]!);
 
     expect(diff.resolved.length).toBeGreaterThanOrEqual(4);
-    expect(diff.added.length).toBe(0);
+    expect(diff.added).toHaveLength(0);
     expect(diff.fieldTransitions.some((t) => t.fieldName === 'phone' && t.improved)).toBe(true);
 
     const md = formatDiagnosisMarkdown(diagnosis, { diff });
@@ -141,7 +138,7 @@ describe('@good-form/diagnostics (Chrome 158 dual-log fixtures)', () => {
     const forms = diagnosis.markers[0]!.forms;
 
     const goodOtp = forms.find((f) => f.form.formName === 'otp-good')!;
-    expect(goodOtp.form.fields.length).toBe(1);
+    expect(goodOtp.form.fields).toHaveLength(1);
     expect(goodOtp.counts.error).toBe(0);
     expect(goodOtp.counts.warning).toBe(0);
     expect(goodOtp.isBackgroundNoise).toBe(false);
@@ -212,18 +209,18 @@ describe('@good-form/diagnostics (Chrome 158 dual-log fixtures)', () => {
     const missingNameFindings = realForm.findings.filter(
       (f) => f.ruleId === 'missing-field-name-or-id',
     );
-    expect(missingNameFindings.length).toBe(3);
+    expect(missingNameFindings).toHaveLength(3);
     expect(missingNameFindings[0]!.fixSnippet).toContain('name="name"');
     expect(missingNameFindings[1]!.fixSnippet).toContain('name="program-of-interest"');
 
     const dupFindings = realForm.findings.filter((f) => f.ruleId === 'duplicate-field-signature');
-    expect(dupFindings.length).toBe(1);
+    expect(dupFindings).toHaveLength(1);
     expect(dupFindings[0]!.title).toContain('4203909268');
 
     const unstableFindings = realForm.findings.filter(
       (f) => f.ruleId === 'unstable-field-identifier',
     );
-    expect(unstableFindings.length).toBe(1);
+    expect(unstableFindings).toHaveLength(1);
     expect(unstableFindings[0]!.title).toContain(':r1:');
     expect(unstableFindings[0]!.fixSnippet).toContain('name="email"');
 
@@ -265,7 +262,10 @@ describe('@good-form/diagnostics (Chrome 158 dual-log fixtures)', () => {
       url: 'http://127.0.0.1:4174/broken-labels-and-ids.html',
       devtoolsIssues: [
         { errorType: 'FormLabelHasNeitherForNorNestedInputError', labelText: 'Full Name *' },
-        { errorType: 'FormAriaLabelledByToNonExistingIdError', violatingNodeAttribute: 'aria-labelledby' },
+        {
+          errorType: 'FormAriaLabelledByToNonExistingIdError',
+          violatingNodeAttribute: 'aria-labelledby',
+        },
         { errorType: 'FormCustomFutureBrowserIssue', detail: 'Synthetic unmapped browser issue' },
       ],
     });
@@ -282,7 +282,7 @@ describe('@good-form/diagnostics (Chrome 158 dual-log fixtures)', () => {
     expect(ruleIds.has('missing-or-unrecognised-autocomplete')).toBe(true);
     // Covered DevTools issue is deduplicated; unmapped one still surfaces
     const dtFindings = form.findings.filter((f) => f.ruleId === 'devtools-form-issue');
-    expect(dtFindings.length).toBe(1);
+    expect(dtFindings).toHaveLength(1);
     expect(dtFindings[0]!.title).toContain('FormCustomFutureBrowserIssue');
 
     // <label> over custom <button> group recommends <fieldset><legend>, not for=""

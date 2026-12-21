@@ -17,15 +17,34 @@
 
     <fieldset>
       <legend>Create account</legend>
-      <form id="sign-up-good-form" name="sign-up-good-form" method="post" action="/submitted?from=sign-up-good">
+      <form
+        id="sign-up-good-form"
+        name="sign-up-good-form"
+        method="post"
+        action="/submitted?from=sign-up-good"
+      >
         <label for="signup-email">Email</label>
         <input id="signup-email" name="email" type="email" autocomplete="username" required />
 
         <label for="signup-password">New password</label>
-        <input id="signup-password" name="password" type="password" autocomplete="new-password" minlength="12" required />
+        <input
+          id="signup-password"
+          name="password"
+          type="password"
+          autocomplete="new-password"
+          minlength="12"
+          required
+        />
 
         <label for="signup-confirm">Confirm new password</label>
-        <input id="signup-confirm" name="password_confirm" type="password" autocomplete="new-password" minlength="12" required />
+        <input
+          id="signup-confirm"
+          name="password_confirm"
+          type="password"
+          autocomplete="new-password"
+          minlength="12"
+          required
+        />
 
         <button type="submit">Create account</button>
       </form>
@@ -33,15 +52,40 @@
 
     <fieldset>
       <legend>Change password</legend>
-      <form id="change-password-good-form" name="change-password-good-form" method="post" action="/submitted?from=change-password-good">
+      <form
+        id="change-password-good-form"
+        name="change-password-good-form"
+        method="post"
+        action="/submitted?from=change-password-good"
+      >
         <label for="current-pw">Current password</label>
-        <input id="current-pw" name="current_password" type="password" autocomplete="current-password" required />
+        <input
+          id="current-pw"
+          name="current_password"
+          type="password"
+          autocomplete="current-password"
+          required
+        />
 
         <label for="new-pw">New password</label>
-        <input id="new-pw" name="new_password" type="password" autocomplete="new-password" minlength="12" required />
+        <input
+          id="new-pw"
+          name="new_password"
+          type="password"
+          autocomplete="new-password"
+          minlength="12"
+          required
+        />
 
         <label for="confirm-pw">Confirm new password</label>
-        <input id="confirm-pw" name="confirm_password" type="password" autocomplete="new-password" minlength="12" required />
+        <input
+          id="confirm-pw"
+          name="confirm_password"
+          type="password"
+          autocomplete="new-password"
+          minlength="12"
+          required
+        />
 
         <button type="submit">Update password</button>
       </form>

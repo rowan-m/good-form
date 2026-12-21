@@ -24,7 +24,10 @@ const LABELABLE_TAGS = new Set([
 const INTERACTIVE_GROUP_SELECTOR =
   'button, [role="radio"], [role="radiogroup"], [role="listbox"], [role="switch"], [role="checkbox"], [role="tablist"], [role="option"]';
 
-function normalizeControlType(el: Element): { tag: 'input' | 'select' | 'textarea'; inputType: string } {
+function normalizeControlType(el: Element): {
+  tag: 'input' | 'select' | 'textarea';
+  inputType: string;
+} {
   const tag = el.tagName.toLowerCase();
   if (tag === 'select') {
     return {
@@ -116,7 +119,7 @@ function findNearbyUnlinkedControl(
     findOwnerForm(el, doc) === formEl;
 
   // 1. Direct next sibling or single control inside the next sibling wrapper
-  let sib = labelEl.nextElementSibling;
+  const sib = labelEl.nextElementSibling;
   if (sib) {
     if (isCandidate(sib)) return sib;
     const nested = Array.from(sib.querySelectorAll('input, select, textarea')).filter(isCandidate);
@@ -125,7 +128,11 @@ function findNearbyUnlinkedControl(
 
   // 2. Same parent wrapper holding this label and a single control (common React/Tailwind pattern)
   const parent = labelEl.parentElement;
-  if (parent && parent.tagName.toLowerCase() !== 'form' && parent.tagName.toLowerCase() !== 'body') {
+  if (
+    parent &&
+    parent.tagName.toLowerCase() !== 'form' &&
+    parent.tagName.toLowerCase() !== 'body'
+  ) {
     const labelsInParent = Array.from(parent.querySelectorAll('label'));
     const controlsInParent = Array.from(parent.querySelectorAll('input, select, textarea')).filter(
       isCandidate,
@@ -143,13 +150,17 @@ function detectsGroupHeading(labelEl: Element): boolean {
     if (sib.matches(INTERACTIVE_GROUP_SELECTOR) || sib.querySelector(INTERACTIVE_GROUP_SELECTOR)) {
       const hasRealField = Boolean(
         sib.matches('input:not([type="hidden"]), select, textarea') ||
-          sib.querySelector('input:not([type="hidden"]), select, textarea'),
+        sib.querySelector('input:not([type="hidden"]), select, textarea'),
       );
       if (!hasRealField) return true;
     }
   }
   const parent = labelEl.parentElement;
-  if (parent && parent.tagName.toLowerCase() !== 'form' && parent.tagName.toLowerCase() !== 'body') {
+  if (
+    parent &&
+    parent.tagName.toLowerCase() !== 'form' &&
+    parent.tagName.toLowerCase() !== 'body'
+  ) {
     const hasRealField = Boolean(
       parent.querySelector('input:not([type="hidden"]), select, textarea'),
     );
@@ -329,14 +340,14 @@ export function collectDomSnapshotFromDocument(
     });
 
   const forms: DomFormSnapshot[] = formElements.map((formEl, domIndex) => {
-    const submitButtons = Array.from(
-      formEl.querySelectorAll('button, input[type="submit"]'),
-    ).map((b) => ({
-      text: cleanText(b) || b.getAttribute('value')?.trim() || '',
-      type:
-        b.getAttribute('type')?.trim().toLowerCase() ||
-        (b.tagName.toLowerCase() === 'button' ? 'submit' : ''),
-    }));
+    const submitButtons = Array.from(formEl.querySelectorAll('button, input[type="submit"]')).map(
+      (b) => ({
+        text: cleanText(b) || b.getAttribute('value')?.trim() || '',
+        type:
+          b.getAttribute('type')?.trim().toLowerCase() ||
+          (b.tagName.toLowerCase() === 'button' ? 'submit' : ''),
+      }),
+    );
 
     return {
       domIndex,
@@ -371,7 +382,8 @@ export function collectDomSnapshotFromDocument(
     markerIndex: options.markerIndex,
     markerLabel: options.markerLabel,
     forms,
-    unownedLabels: unownedControls.length === 0 && unownedLabels.length > 0 ? unownedLabels : undefined,
+    unownedLabels:
+      unownedControls.length === 0 && unownedLabels.length > 0 ? unownedLabels : undefined,
     devtoolsIssues:
       options.devtoolsIssues && options.devtoolsIssues.length > 0
         ? options.devtoolsIssues
@@ -402,7 +414,10 @@ export function isDomSnapshotJson(raw: string): boolean {
   return tryParseDomSnapshotJson(raw) !== null;
 }
 
-function matchIssueToForm(issue: DevToolsFormIssue, forms: FormTimeline[]): FormTimeline | undefined {
+function matchIssueToForm(
+  issue: DevToolsFormIssue,
+  forms: FormTimeline[],
+): FormTimeline | undefined {
   for (const form of forms) {
     if (issue.fieldId) {
       if (form.fields.some((f) => f.domId === issue.fieldId || f.name === issue.fieldId)) {
@@ -427,12 +442,10 @@ function matchIssueToForm(issue: DevToolsFormIssue, forms: FormTimeline[]): Form
   return forms.find((f) => !f.isSyntheticUnowned) ?? forms[0];
 }
 
-export function parseDomSnapshot(
-  snapshot: DomSnapshotDocument,
-  fileName?: string,
-): SessionModel {
+export function parseDomSnapshot(snapshot: DomSnapshotDocument, fileName?: string): SessionModel {
   const markerIndex = snapshot.markerIndex ?? 0;
-  const markerLabel = snapshot.markerLabel ?? (markerIndex === 0 ? 'Initial capture' : `#${markerIndex} DOM capture`);
+  const markerLabel =
+    snapshot.markerLabel ?? (markerIndex === 0 ? 'Initial capture' : `#${markerIndex} DOM capture`);
   const origin = snapshot.origin || extractOrigin(snapshot.url);
   const rawLogs: Record<string, RawLogEntry> = {};
   let rawSeq = 0;

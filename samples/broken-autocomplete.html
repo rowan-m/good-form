@@ -11,8 +11,9 @@
     <h1>Broken: Missing, invalid, and <code>off</code> autocomplete</h1>
     <p>
       Demonstrates missing <code>autocomplete</code> tokens, <code>autocomplete="off"</code>,
-      non-standard suppression tokens (<code>nope</code>), and invalid compound tokens
-      (<code>username email</code>).
+      non-standard suppression tokens (<code>nope</code>), and invalid compound tokens (<code
+        >username email</code
+      >).
     </p>
     <p>
       Compare with <a href="./address-good.html">Good: Address</a> and
@@ -21,7 +22,12 @@
 
     <fieldset>
       <legend>Address with missing, <code>off</code>, and non-standard tokens</legend>
-      <form id="broken-address-autocomplete" name="broken-address-autocomplete" method="post" action="/submitted?from=broken-address-autocomplete">
+      <form
+        id="broken-address-autocomplete"
+        name="broken-address-autocomplete"
+        method="post"
+        action="/submitted?from=broken-address-autocomplete"
+      >
         <label for="name">Full name (missing autocomplete)</label>
         <input id="name" name="full_name" type="text" />
 
@@ -43,7 +49,12 @@
 
     <fieldset>
       <legend>Sign-in with invalid compound token</legend>
-      <form id="broken-login-autocomplete" name="broken-login-autocomplete" method="post" action="/submitted?from=broken-login-autocomplete">
+      <form
+        id="broken-login-autocomplete"
+        name="broken-login-autocomplete"
+        method="post"
+        action="/submitted?from=broken-login-autocomplete"
+      >
         <label for="login-email">Email (<code>autocomplete="username email"</code>)</label>
         <input id="login-email" name="email" type="email" autocomplete="username email" />
 

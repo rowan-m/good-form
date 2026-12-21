@@ -1,11 +1,5 @@
 import { buildFieldDisplaySummaries } from './rules.js';
-import type {
-  DiffItem,
-  FieldTransition,
-  Finding,
-  MarkerDiagnosis,
-  MarkerDiff,
-} from './types.js';
+import type { DiffItem, FieldTransition, Finding, MarkerDiagnosis, MarkerDiff } from './types.js';
 
 function findingKey(f: Finding): string {
   return `${f.ruleId}|${(f.fieldLabel ?? '').toLowerCase()}|${f.severity}`;

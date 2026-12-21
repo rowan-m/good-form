@@ -4,7 +4,7 @@ import type { MarkerDiagnosis, MarkerDiff } from '@good-form/diagnostics';
 
 @customElement('gf-marker-diff')
 export class GfMarkerDiff extends LitElement {
-  static styles = css`
+  static readonly styles = css`
     :host {
       display: block;
     }
@@ -239,83 +239,91 @@ export class GfMarkerDiff extends LitElement {
           </div>
         </div>
 
-        ${this.diff.fieldTransitions.length > 0
-          ? html`
-              <h3>Field transitions</h3>
-              <table class="transitions-table">
-                <thead>
-                  <tr>
-                    <th>Status</th>
-                    <th>Field</th>
-                    <th>Before</th>
-                    <th>After</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${this.diff.fieldTransitions.map(
-                    (ft) => html`
-                      <tr>
-                        <td>
-                          <span class="tag ${ft.improved ? 'tag-ok' : 'tag-warn'}"
-                            >${ft.improved ? 'Improved' : 'Changed'}</span
-                          >
-                        </td>
-                        <td class="mono">${ft.fieldName}</td>
-                        <td class="mono">${ft.beforeSummary}</td>
-                        <td class="mono">${ft.afterSummary}</td>
-                      </tr>
-                    `,
-                  )}
-                </tbody>
-              </table>
-            `
-          : null}
+        ${
+          this.diff.fieldTransitions.length > 0
+            ? html`
+                <h3>Field transitions</h3>
+                <table class="transitions-table">
+                  <thead>
+                    <tr>
+                      <th>Status</th>
+                      <th>Field</th>
+                      <th>Before</th>
+                      <th>After</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${this.diff.fieldTransitions.map(
+                      (ft) => html`
+                        <tr>
+                          <td>
+                            <span class="tag ${ft.improved ? 'tag-ok' : 'tag-warn'}"
+                              >${ft.improved ? 'Improved' : 'Changed'}</span
+                            >
+                          </td>
+                          <td class="mono">${ft.fieldName}</td>
+                          <td class="mono">${ft.beforeSummary}</td>
+                          <td class="mono">${ft.afterSummary}</td>
+                        </tr>
+                      `,
+                    )}
+                  </tbody>
+                </table>
+              `
+            : null
+        }
 
         <h3>Resolved (${this.diff.resolved.length})</h3>
-        ${this.diff.resolved.length === 0
-          ? html`<p class="empty">No findings resolved between these markers.</p>`
-          : html`
-              <ul>
-                ${this.diff.resolved.map(
-                  (item) => html`
-                    <li>
-                      <span class="tag tag-ok">Resolved</span>
-                      <strong>${item.formName}:</strong> ${item.title}
-                    </li>
-                  `,
-                )}
-              </ul>
-            `}
-        ${this.diff.added.length > 0
-          ? html`
-              <h3>New findings (${this.diff.added.length})</h3>
-              <ul>
-                ${this.diff.added.map(
-                  (item) => html`
-                    <li>
-                      <span class="tag tag-err">${item.severity}</span>
-                      <strong>${item.formName}:</strong> ${item.title}
-                    </li>
-                  `,
-                )}
-              </ul>
-            `
-          : null}
-        ${this.diff.remaining.length > 0
-          ? html`
-              <h3>Remaining (${this.diff.remaining.length})</h3>
-              <ul>
-                ${this.diff.remaining.map(
-                  (item) => html`
-                    <li>
-                      <span class="tag tag-warn">${item.severity}</span>
-                      <strong>${item.formName}:</strong> ${item.title}
-                    </li>
-                  `,
-                )}
-              </ul>
-            `
-          : null}
+        ${
+          this.diff.resolved.length === 0
+            ? html`<p class="empty">No findings resolved between these markers.</p>`
+            : html`
+                <ul>
+                  ${this.diff.resolved.map(
+                    (item) => html`
+                      <li>
+                        <span class="tag tag-ok">Resolved</span>
+                        <strong>${item.formName}:</strong> ${item.title}
+                      </li>
+                    `,
+                  )}
+                </ul>
+              `
+        }
+        ${
+          this.diff.added.length > 0
+            ? html`
+                <h3>New findings (${this.diff.added.length})</h3>
+                <ul>
+                  ${this.diff.added.map(
+                    (item) => html`
+                      <li>
+                        <span class="tag tag-err">${item.severity}</span>
+                        <strong>${item.formName}:</strong> ${item.title}
+                      </li>
+                    `,
+                  )}
+                </ul>
+              `
+            : null
+        }
+        ${
+          this.diff.remaining.length > 0
+            ? html`
+                <h3>Remaining (${this.diff.remaining.length})</h3>
+                <ul>
+                  ${this.diff.remaining.map(
+                    (item) => html`
+                      <li>
+                        <span class="tag tag-warn">${item.severity}</span>
+                        <strong>${item.formName}:</strong> ${item.title}
+                      </li>
+                    `,
+                  )}
+                </ul>
+              `
+            : null
+        }
       </div>
     `;
   }

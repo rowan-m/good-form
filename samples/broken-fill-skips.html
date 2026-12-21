@@ -21,7 +21,12 @@
 
     <fieldset>
       <legend>Card form containing a billing ZIP field</legend>
-      <form id="broken-card-with-zip" name="broken-card-with-zip" method="post" action="/submitted?from=broken-card-with-zip">
+      <form
+        id="broken-card-with-zip"
+        name="broken-card-with-zip"
+        method="post"
+        action="/submitted?from=broken-card-with-zip"
+      >
         <label for="cc-name">Name on card</label>
         <input id="cc-name" name="cc_name" type="text" autocomplete="cc-name" />
 
@@ -43,7 +48,12 @@
 
     <fieldset>
       <legend>Address form with mismatched section prefix &amp; hidden input</legend>
-      <form id="broken-split-sections" name="broken-split-sections" method="post" action="/submitted?from=broken-split-sections">
+      <form
+        id="broken-split-sections"
+        name="broken-split-sections"
+        method="post"
+        action="/submitted?from=broken-split-sections"
+      >
         <label for="ship-name">Full name (<code>shipping name</code>)</label>
         <input id="ship-name" name="name" type="text" autocomplete="shipping name" />
 
@@ -51,7 +61,13 @@
         <input id="ship-street" name="street" type="text" autocomplete="shipping address-line1" />
 
         <label for="ship-apt" style="display: none">Apartment (hidden until toggled)</label>
-        <input id="ship-apt" name="street2" type="text" autocomplete="shipping address-line2" style="display: none" />
+        <input
+          id="ship-apt"
+          name="street2"
+          type="text"
+          autocomplete="shipping address-line2"
+          style="display: none"
+        />
 
         <label for="ship-city">City (<code>shipping address-level2</code>)</label>
         <input id="ship-city" name="city" type="text" autocomplete="shipping address-level2" />
