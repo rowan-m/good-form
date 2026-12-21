@@ -15,8 +15,18 @@ import {
   formatDiagnosisMarkdown,
   type Finding,
   type FormDiagnosis,
+  type MarkerDiagnosis,
   type SessionDiagnosis,
+  type Severity,
 } from '@good-form/diagnostics';
+import type { FormListEntry } from './gf-form-list.js';
+import type { InspectFormDetail, SessionIssueItem } from './gf-issue-list.js';
+
+function severityRank(severity: Severity): number {
+  if (severity === 'error') return 0;
+  if (severity === 'warning') return 1;
+  return 2;
+}
 
 @customElement('gf-app')
 export class GfApp extends LitElement {
@@ -358,13 +368,13 @@ export class GfApp extends LitElement {
   @state() private session?: SessionModel;
   @state() private diagnosis?: SessionDiagnosis;
   @state() private errorMessage = '';
-  @state() private activeMarkerIndex = 0;
+  @state() private markerFilter: 'all' | number = 'all';
   @state() private originFilter = 'all';
   @state() private showNoise = false;
-  @state() private selectedFormId = '';
+  @state() private selectedFormKey = '';
   @state() private selectedFieldKey = '';
   @state() private selectedFormFindingId = '';
-  @state() private viewMode: 'inspect' | 'diff' = 'inspect';
+  @state() private viewMode: 'issues' | 'forms' | 'diff' = 'issues';
   @state() private diffBeforeIndex = 0;
   @state() private diffAfterIndex = 1;
   @state() private copiedMd = false;
@@ -378,9 +388,9 @@ export class GfApp extends LitElement {
       this.rawFiles = nextFiles;
       this.session = session;
       this.diagnosis = diagnosis;
-      this.activeMarkerIndex = diagnosis.markers[0]?.index ?? 0;
+      this.markerFilter = 'all';
       this.originFilter = 'all';
-      this.viewMode = 'inspect';
+      this.viewMode = 'issues';
       this.selectedFieldKey = '';
       this.selectedFormFindingId = '';
       if (diagnosis.markers.length >= 2) {
@@ -393,26 +403,77 @@ export class GfApp extends LitElement {
     }
   }
 
-  private getActiveForms(): FormDiagnosis[] {
+  private getFilteredMarkers(): MarkerDiagnosis[] {
     if (!this.diagnosis) return [];
-    const marker =
-      this.diagnosis.markers.find((m) => m.index === this.activeMarkerIndex) ??
-      this.diagnosis.markers[0];
-    if (!marker) return [];
-    return marker.forms.filter((fd) => {
-      if (!this.showNoise && fd.isBackgroundNoise) return false;
-      if (this.originFilter !== 'all' && fd.form.origin !== this.originFilter) return false;
-      return true;
+    if (this.markerFilter === 'all') return this.diagnosis.markers;
+    return this.diagnosis.markers.filter((m) => m.index === this.markerFilter);
+  }
+
+  private getActiveFormEntries(): FormListEntry[] {
+    if (!this.diagnosis) return [];
+    const showMarkerTag = this.diagnosis.markers.length > 1 && this.markerFilter === 'all';
+    const entries: FormListEntry[] = [];
+    for (const marker of this.getFilteredMarkers()) {
+      for (const fd of marker.forms) {
+        if (!this.showNoise && fd.isBackgroundNoise) continue;
+        if (this.originFilter !== 'all' && fd.form.origin !== this.originFilter) continue;
+        entries.push({
+          key: `${marker.index}::${fd.form.id}`,
+          diagnosis: fd,
+          markerLabel: showMarkerTag ? marker.label : undefined,
+        });
+      }
+    }
+    entries.sort((a, b) => {
+      if (b.diagnosis.counts.error !== a.diagnosis.counts.error) {
+        return b.diagnosis.counts.error - a.diagnosis.counts.error;
+      }
+      if (b.diagnosis.counts.warning !== a.diagnosis.counts.warning) {
+        return b.diagnosis.counts.warning - a.diagnosis.counts.warning;
+      }
+      return b.diagnosis.counts.info - a.diagnosis.counts.info;
     });
+    return entries;
+  }
+
+  private getActiveIssueItems(entries: FormListEntry[]): SessionIssueItem[] {
+    if (!this.diagnosis) return [];
+    const markerLookup = new Map<number, string>();
+    for (const marker of this.diagnosis.markers) {
+      markerLookup.set(marker.index, marker.label);
+    }
+    const items: SessionIssueItem[] = [];
+    for (const entry of entries) {
+      const markerIndex = Number(entry.key.split('::')[0] ?? 0);
+      const markerLabel = markerLookup.get(markerIndex) ?? 'Initial capture';
+      for (const finding of entry.diagnosis.findings) {
+        items.push({
+          formKey: entry.key,
+          formName: entry.diagnosis.displayName,
+          origin: entry.diagnosis.form.origin,
+          markerIndex,
+          markerLabel,
+          finding,
+          rawEntries: this.resolveRawEntries(finding.rawLogIds),
+        });
+      }
+    }
+    items.sort((a, b) => {
+      const sevDiff = severityRank(a.finding.severity) - severityRank(b.finding.severity);
+      if (sevDiff !== 0) return sevDiff;
+      return a.markerIndex - b.markerIndex;
+    });
+    return items;
   }
 
   private getHiddenNoiseCount(): number {
-    if (!this.diagnosis) return 0;
-    const marker =
-      this.diagnosis.markers.find((m) => m.index === this.activeMarkerIndex) ??
-      this.diagnosis.markers[0];
-    if (!marker) return 0;
-    return marker.forms.filter((fd) => fd.isBackgroundNoise).length;
+    let count = 0;
+    for (const marker of this.getFilteredMarkers()) {
+      for (const fd of marker.forms) {
+        if (fd.isBackgroundNoise) count += 1;
+      }
+    }
+    return count;
   }
 
   private getOrigins(): string[] {
@@ -427,9 +488,9 @@ export class GfApp extends LitElement {
   }
 
   private ensureSelectedForm(): void {
-    const forms = this.getActiveForms();
-    if (!forms.some((f) => f.form.id === this.selectedFormId)) {
-      this.selectedFormId = forms[0]?.form.id ?? '';
+    const entries = this.getActiveFormEntries();
+    if (!entries.some((e) => e.key === this.selectedFormKey)) {
+      this.selectedFormKey = entries[0]?.key ?? '';
       this.selectedFieldKey = '';
       this.selectedFormFindingId = '';
     }
@@ -440,6 +501,7 @@ export class GfApp extends LitElement {
     const diff = this.computeActiveDiff();
     const md = formatDiagnosisMarkdown(this.diagnosis, {
       includeNoise: this.showNoise,
+      markerIndex: this.markerFilter === 'all' ? undefined : this.markerFilter,
       diff: this.viewMode === 'diff' ? diff : undefined,
     });
     try {
@@ -492,7 +554,8 @@ export class GfApp extends LitElement {
     this.session = undefined;
     this.diagnosis = undefined;
     this.errorMessage = '';
-    this.selectedFormId = '';
+    this.markerFilter = 'all';
+    this.selectedFormKey = '';
     this.selectedFieldKey = '';
     this.selectedFormFindingId = '';
   }
@@ -562,34 +625,29 @@ export class GfApp extends LitElement {
     return html`
       <section class="landing">
         <div class="guide-card">
-          <h2>Capture a clean Chrome internals log</h2>
+          <h2>Capture a Chrome internals log</h2>
           <p class="guide-intro">
-            Chrome records form parsing, classification, fill skips, and post-fill JS changes only
-            while the internals tab is open.
+            Chrome only records autofill and password events while the internals tab is open.
           </p>
           <ol class="steps">
             <li>
-              <strong>Open the internals page first</strong> in a normal (non-Incognito) tab:
-              <code>chrome://autofill-internals</code> for addresses &amp; payments, and/or
-              <code>chrome://password-manager-internals</code> for sign-in &amp; passwords.
+              <strong>Open the internals tab first</strong> in a normal Chrome window:
+              <code>chrome://autofill-internals</code> (addresses, cards, OTPs) or
+              <code>chrome://password-manager-internals</code> (passwords). Keep
+              <em>Display PII</em> unchecked.
             </li>
             <li>
-              <strong>Click Add Marker</strong> right before testing so this tool can isolate your
-              flow (and diff before vs. after fixes).
+              <strong>Use your form in another tab</strong>: open the page, trigger autofill (or
+              tick <em>Show test addresses</em> in DevTools → Autofill), and submit.
             </li>
             <li>
-              <strong>Reproduce the issue</strong> in another tab: load the form, trigger autofill
-              (try DevTools → Autofill → <em>Show test addresses</em>), and submit.
-            </li>
-            <li>
-              <strong>Click Download Log</strong> to save the scrubbed <code>.html</code> file, then
-              drop one or both files here.
+              <strong>Click Download Log</strong> and drop the <code>.html</code> file here to see
+              all issues immediately.
             </li>
           </ol>
           <div class="guide-note">
-            Tip: Keep <em>Display PII</em> unchecked in Chrome so personal values remain stripped in
-            the exported HTML file. To also check unlinked <code>&lt;label&gt;</code>s and
-            <code>id</code>-only fields missing <code>name</code>, copy the
+            To also catch unlinked <code>&lt;label&gt;</code>s and missing <code>name</code>
+            attributes, copy the
             <button
               type="button"
               class="btn"
@@ -600,8 +658,8 @@ export class GfApp extends LitElement {
             >
               DOM snapshot snippet
             </button>
-            and run it in DevTools Console on your form page, then paste the copied JSON alongside
-            your internals log.
+            and run it in DevTools Console on your form page, then paste the JSON here. (Optional:
+            use <em>Add Marker</em> in Chrome if you want to filter or compare multiple runs.)
           </div>
         </div>
 
@@ -613,8 +671,30 @@ export class GfApp extends LitElement {
     `;
   }
 
-  private renderInspectFilters() {
-    if (this.viewMode !== 'inspect') return null;
+  private onMarkerFilterChange(e: Event): void {
+    const val = (e.target as HTMLSelectElement).value;
+    this.markerFilter = val === 'all' ? 'all' : Number(val);
+    this.ensureSelectedForm();
+  }
+
+  private renderInspectFilters(diagnosis: SessionDiagnosis) {
+    if (this.viewMode === 'diff') return null;
+
+    const markerSelector =
+      diagnosis.markers.length > 1
+        ? html`
+            <label>
+              Marker:
+              <select .value=${String(this.markerFilter)} @change=${this.onMarkerFilterChange}>
+                <option value="all">All markers</option>
+                ${diagnosis.markers.map(
+                  (m) => html`<option value=${String(m.index)}>${m.label}</option>`,
+                )}
+              </select>
+            </label>
+          `
+        : null;
+
     const origins = this.getOrigins();
     const originSelector =
       origins.length > 1
@@ -635,34 +715,37 @@ export class GfApp extends LitElement {
           `
         : null;
 
-    return html`
-      <div class="filters">
-        ${originSelector}
-        <label>
-          <input
-            type="checkbox"
-            .checked=${this.showNoise}
-            @change=${(e: Event) => {
-              this.showNoise = (e.target as HTMLInputElement).checked;
-              this.ensureSelectedForm();
-            }}
-          />
-          Show ignored / empty forms (${this.getHiddenNoiseCount()})
-        </label>
-      </div>
-    `;
+    const hiddenNoiseCount = this.getHiddenNoiseCount();
+    const noiseToggle =
+      hiddenNoiseCount > 0 || this.showNoise
+        ? html`
+            <label>
+              <input
+                type="checkbox"
+                .checked=${this.showNoise}
+                @change=${(e: Event) => {
+                  this.showNoise = (e.target as HTMLInputElement).checked;
+                  this.ensureSelectedForm();
+                }}
+              />
+              Show ignored / empty forms (${hiddenNoiseCount})
+            </label>
+          `
+        : null;
+
+    return html` <div class="filters">${markerSelector} ${originSelector} ${noiseToggle}</div> `;
   }
 
-  private renderToolbar(diagnosis: SessionDiagnosis) {
+  private renderToolbar(diagnosis: SessionDiagnosis, issueCount: number, formCount: number) {
     const hasDiff = diagnosis.markers.length >= 2;
-    const compareBtnClass = this.viewMode === 'diff' ? 'btn btn-active' : 'btn';
+    const compareBtnClass = this.viewMode === 'diff' ? 'pill-btn active' : 'pill-btn';
     const compareBtn = hasDiff
       ? html`
           <button
             type="button"
             class=${compareBtnClass}
             @click=${() => {
-              this.viewMode = this.viewMode === 'diff' ? 'inspect' : 'diff';
+              this.viewMode = 'diff';
             }}
           >
             Compare markers
@@ -672,28 +755,34 @@ export class GfApp extends LitElement {
 
     return html`
       <div class="toolbar">
-        <div class="marker-pills" role="tablist" aria-label="Capture markers">
-          ${diagnosis.markers.map(
-            (m) => html`
-              <button
-                type="button"
-                class="pill-btn ${
-                  this.viewMode === 'inspect' && this.activeMarkerIndex === m.index ? 'active' : ''
-                }"
-                @click=${() => {
-                  this.viewMode = 'inspect';
-                  this.activeMarkerIndex = m.index;
-                  this.ensureSelectedForm();
-                }}
-              >
-                ${m.label}
-              </button>
-            `,
-          )}
+        <div class="marker-pills" role="tablist" aria-label="Diagnosis views">
+          <button
+            type="button"
+            role="tab"
+            aria-selected=${this.viewMode === 'issues' ? 'true' : 'false'}
+            class="pill-btn ${this.viewMode === 'issues' ? 'active' : ''}"
+            @click=${() => {
+              this.viewMode = 'issues';
+            }}
+          >
+            All issues (${issueCount})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected=${this.viewMode === 'forms' ? 'true' : 'false'}
+            class="pill-btn ${this.viewMode === 'forms' ? 'active' : ''}"
+            @click=${() => {
+              this.viewMode = 'forms';
+              this.ensureSelectedForm();
+            }}
+          >
+            By form (${formCount})
+          </button>
           ${compareBtn}
         </div>
 
-        ${this.renderInspectFilters()}
+        ${this.renderInspectFilters(diagnosis)}
       </div>
     `;
   }
@@ -811,7 +900,18 @@ export class GfApp extends LitElement {
     `;
   }
 
-  private renderDiagnosisBody(diagnosis: SessionDiagnosis) {
+  private onInspectForm(detail: InspectFormDetail): void {
+    this.viewMode = 'forms';
+    this.selectedFormKey = detail.formKey;
+    this.selectedFieldKey = detail.fieldKey ?? '';
+    this.selectedFormFindingId = detail.findingId ?? '';
+  }
+
+  private renderDiagnosisBody(
+    diagnosis: SessionDiagnosis,
+    formEntries: FormListEntry[],
+    issueItems: SessionIssueItem[],
+  ) {
     if (this.viewMode === 'diff') {
       return html`
         <gf-marker-diff
@@ -827,26 +927,52 @@ export class GfApp extends LitElement {
       `;
     }
 
-    const activeForms = this.getActiveForms();
-    const selectedForm = activeForms.find((f) => f.form.id === this.selectedFormId);
+    if (this.viewMode === 'issues') {
+      return html`
+        <gf-issue-list
+          .items=${issueItems}
+          .showMarkerBadge=${diagnosis.markers.length > 1 && this.markerFilter === 'all'}
+          .totalForms=${formEntries.length}
+          @inspect-form=${(e: CustomEvent<InspectFormDetail>) => this.onInspectForm(e.detail)}
+          @browse-forms=${() => {
+            this.viewMode = 'forms';
+            this.ensureSelectedForm();
+          }}
+        ></gf-issue-list>
+      `;
+    }
+
+    const selectedEntry = formEntries.find((entry) => entry.key === this.selectedFormKey);
 
     return html`
       <div class="workspace">
         <aside>
-          <p class="section-label">Forms (${activeForms.length})</p>
+          <p class="section-label">Forms (${formEntries.length})</p>
           <gf-form-list
-            .forms=${activeForms}
-            .selectedFormId=${this.selectedFormId}
+            .forms=${formEntries}
+            .selectedFormKey=${this.selectedFormKey}
             @select-form=${(e: CustomEvent<string>) => {
-              this.selectedFormId = e.detail;
+              this.selectedFormKey = e.detail;
               this.selectedFieldKey = '';
               this.selectedFormFindingId = '';
             }}
           ></gf-form-list>
         </aside>
 
-        <section aria-label="Form diagnosis">${this.renderSelectedForm(selectedForm)}</section>
+        <section aria-label="Form diagnosis">
+          ${this.renderSelectedForm(selectedEntry?.diagnosis)}
+        </section>
       </div>
+    `;
+  }
+
+  private renderMain(diagnosis: SessionDiagnosis | undefined) {
+    if (!diagnosis) return this.renderLanding();
+    const formEntries = this.getActiveFormEntries();
+    const issueItems = this.getActiveIssueItems(formEntries);
+    return html`
+      ${this.renderToolbar(diagnosis, issueItems.length, formEntries.length)}
+      ${this.renderDiagnosisBody(diagnosis, formEntries, issueItems)}
     `;
   }
 
@@ -869,13 +995,7 @@ export class GfApp extends LitElement {
         <div class="top-actions">${this.renderTopActions(diagnosis)}</div>
       </header>
 
-      <main>
-        ${
-          !diagnosis
-            ? this.renderLanding()
-            : html`${this.renderToolbar(diagnosis)} ${this.renderDiagnosisBody(diagnosis)}`
-        }
-      </main>
+      <main>${this.renderMain(diagnosis)}</main>
     `;
   }
 }

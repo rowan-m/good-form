@@ -118,8 +118,21 @@ export class GfFieldTable extends LitElement {
 
     .issue-list {
       display: flex;
-      flex-wrap: wrap;
-      gap: 4px;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .issue-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 6px;
+      font-size: 12px;
+      line-height: 1.4;
+      color: var(--ink);
+    }
+
+    .issue-title {
+      color: var(--ink);
     }
 
     .empty {
@@ -205,7 +218,12 @@ export class GfFieldTable extends LitElement {
                           if (f.severity === 'error') cls = 'pill-err';
                           else if (f.severity === 'warning') cls = 'pill-warn';
 
-                          return html`<span class="pill ${cls}">${ownerText}</span>`;
+                          return html`
+                            <div class="issue-item">
+                              <span class="pill ${cls}">${ownerText}</span>
+                              <span class="issue-title">${f.title}</span>
+                            </div>
+                          `;
                         })}
                       </div>
                     `;

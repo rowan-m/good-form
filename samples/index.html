@@ -17,24 +17,23 @@
     <h2>How to capture a log</h2>
     <ol>
       <li>
-        Open <code>chrome://autofill-internals</code> (and/or
+        Open <code>chrome://autofill-internals</code> (or
         <code>chrome://password-manager-internals</code> for sign-in and sign-up pages) in a normal
-        Chrome tab.
-      </li>
-      <li>Click <strong>Add Marker</strong> before opening a sample page below.</li>
-      <li>
-        Trigger autofill (or use DevTools &rarr; Autofill &rarr; <em>Show test addresses</em>) and
-        optionally submit the form.
+        Chrome tab. Leave <strong>Display PII</strong> unchecked.
       </li>
       <li>
-        Optionally click <strong>Add Marker</strong> again and repeat on the matching
-        <em>Good</em> page to test marker diffing.
+        Open a sample page below, trigger autofill (or tick <em>Show test addresses</em> in DevTools
+        &rarr; Autofill), and submit the form.
       </li>
       <li>
-        Click <strong>Download Log</strong> and load the <code>.html</code> file(s) in
+        Click <strong>Download Log</strong> and drop the <code>.html</code> file into
         <code>good-form</code>.
       </li>
     </ol>
+    <p>
+      Optional: click <strong>Add Marker</strong> between runs if you want to filter or compare
+      markers inside a single export.
+    </p>
 
     <h2>Good forms (reference examples)</h2>
     <ul>

@@ -2,6 +2,12 @@ import { LitElement, css, html } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
 import type { FormDiagnosis } from '@good-form/diagnostics';
 
+export interface FormListEntry {
+  key: string;
+  diagnosis: FormDiagnosis;
+  markerLabel?: string;
+}
+
 @customElement('gf-form-list')
 export class GfFormList extends LitElement {
   static readonly styles = css`
@@ -131,13 +137,13 @@ export class GfFormList extends LitElement {
     }
   `;
 
-  @property({ attribute: false }) forms: FormDiagnosis[] = [];
-  @property({ type: String }) selectedFormId = '';
+  @property({ attribute: false }) forms: FormListEntry[] = [];
+  @property({ type: String }) selectedFormKey = '';
 
-  private selectForm(id: string): void {
+  private selectForm(key: string): void {
     this.dispatchEvent(
       new CustomEvent<string>('select-form', {
-        detail: id,
+        detail: key,
         bubbles: true,
         composed: true,
       }),
@@ -151,16 +157,20 @@ export class GfFormList extends LitElement {
 
     return html`
       <div class="list" role="listbox" aria-label="Forms in session">
-        ${this.forms.map((fd) => {
-          const isSelected = fd.form.id === this.selectedFormId;
+        ${this.forms.map((entry) => {
+          const fd = entry.diagnosis;
+          const isSelected = entry.key === this.selectedFormKey;
           const totalIssues = fd.counts.error + fd.counts.warning;
+          const markerTag = entry.markerLabel
+            ? html`<span class="src-tag">${entry.markerLabel}</span>`
+            : null;
           return html`
             <button
               type="button"
               class="form-btn ${isSelected ? 'selected' : ''} ${fd.isBackgroundNoise ? 'noise' : ''}"
               role="option"
               aria-selected=${isSelected ? 'true' : 'false'}
-              @click=${() => this.selectForm(fd.form.id)}
+              @click=${() => this.selectForm(entry.key)}
             >
               <div class="row-top">
                 <span class="name" title=${fd.displayName}>${fd.displayName}</span>
@@ -186,6 +196,7 @@ export class GfFormList extends LitElement {
               <div class="meta">
                 <span>${fd.form.fields.length} field${fd.form.fields.length === 1 ? '' : 's'}</span>
                 <span class="badges">
+                  ${markerTag}
                   ${
                     fd.form.sources.includes('autofill-internals')
                       ? html`<span class="src-tag">Autofill</span>`
