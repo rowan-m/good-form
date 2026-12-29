@@ -1,5 +1,5 @@
 import { LitElement, css, html } from 'lit';
-import { customElement, property, state } from 'lit/decorators.js';
+import { customElement, property } from 'lit/decorators.js';
 import type { FieldRecord, RawLogEntry } from '@good-form/parsers';
 import type { Finding } from '@good-form/diagnostics';
 
@@ -128,80 +128,6 @@ export class GfFixDrawer extends LitElement {
       font-size: 13px;
     }
 
-    .matched-wrap {
-      margin: 8px 0 10px;
-    }
-
-    .matched-label {
-      display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 8px;
-      flex-wrap: wrap;
-      font-size: 11px;
-      font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-      color: var(--ink-muted);
-      margin-bottom: 4px;
-    }
-
-    .selector-hint {
-      font-family: var(--font-mono);
-      font-size: 11px;
-      font-weight: 400;
-      text-transform: none;
-      letter-spacing: 0;
-      color: var(--ink-muted);
-    }
-
-    .matched-code {
-      margin: 0;
-      padding: 8px 10px;
-      background: var(--surface-subtle);
-      color: var(--ink);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-      font-size: 12px;
-      overflow-x: auto;
-      line-height: 1.45;
-      white-space: pre-wrap;
-      word-break: break-word;
-    }
-
-    .snippet-wrap {
-      position: relative;
-      margin: 8px 0 10px;
-    }
-
-    pre {
-      margin: 0;
-      padding: 10px 12px;
-      background: #16191f;
-      color: #eef2f7;
-      border-radius: var(--radius-sm);
-      font-size: 12px;
-      overflow-x: auto;
-      line-height: 1.5;
-    }
-
-    .copy-btn {
-      position: absolute;
-      top: 6px;
-      right: 6px;
-      background: rgba(255, 255, 255, 0.12);
-      color: #eef2f7;
-      border: 1px solid rgba(255, 255, 255, 0.22);
-      border-radius: 4px;
-      padding: 2px 8px;
-      font-size: 11px;
-      cursor: pointer;
-    }
-
-    .copy-btn:hover {
-      background: rgba(255, 255, 255, 0.22);
-    }
-
     .doc-link {
       display: inline-flex;
       align-items: center;
@@ -240,7 +166,11 @@ export class GfFixDrawer extends LitElement {
     }
 
     .raw-log {
-      margin-top: 8px;
+      margin: 8px 0 0;
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      font-size: 12px;
+      line-height: 1.5;
       background: var(--surface-subtle);
       color: var(--ink);
       border: 1px solid var(--border);
@@ -256,8 +186,6 @@ export class GfFixDrawer extends LitElement {
   @property({ attribute: false }) field?: FieldRecord;
   @property({ attribute: false }) findings: Finding[] = [];
   @property({ attribute: false }) rawEntries: RawLogEntry[] = [];
-
-  @state() private copiedId = '';
 
   protected updated(changed: Map<string, unknown>): void {
     if (changed.has('heading') || changed.has('findings')) {
@@ -289,46 +217,14 @@ export class GfFixDrawer extends LitElement {
     this.dispatchEvent(new CustomEvent('close-drawer', { bubbles: true, composed: true }));
   }
 
-  private async copySnippet(id: string, text: string): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(text);
-      this.copiedId = id;
-      setTimeout(() => {
-        if (this.copiedId === id) this.copiedId = '';
-      }, 1500);
-    } catch {
-      // Ignore clipboard failures in headless/restricted contexts.
-    }
-  }
-
   private renderOwnerLabel(owner: Finding['owner']): string {
     if (owner === 'site') return 'Site fix';
     if (owner === 'browser') return 'Browser behaviour';
     return 'Check';
   }
 
-  private renderMatchedHtml(f: Finding) {
-    if (!f.matchedHtml && !f.selector) return null;
-    const locParts: string[] = [];
-    if (f.selector) locParts.push(f.selector);
-    if (f.line !== undefined) locParts.push(`line ${f.line}`);
-    const locText = locParts.join(' · ');
-    return html`
-      <div class="matched-wrap">
-        <div class="matched-label">
-          <span>${f.matchedHtml ? 'Matched HTML' : 'Target element'}</span>
-          ${locText ? html`<span class="selector-hint">${locText}</span>` : null}
-        </div>
-        ${
-          f.matchedHtml ? html`<pre class="matched-code"><code>${f.matchedHtml}</code></pre>` : null
-        }
-      </div>
-    `;
-  }
-
   private renderFindingCard(f: Finding) {
     const ownerLabel = this.renderOwnerLabel(f.owner);
-    const copyLabel = this.copiedId === f.id ? 'Copied' : 'Copy';
     return html`
       <article class="finding-card">
         <div class="finding-head">
@@ -337,23 +233,7 @@ export class GfFixDrawer extends LitElement {
           <span class="finding-title">${f.title}</span>
         </div>
         <p class="explanation">${f.explanation}</p>
-        ${this.renderMatchedHtml(f)}
-        ${
-          f.fixSnippet
-            ? html`
-                <div class="snippet-wrap">
-                  <pre><code>${f.fixSnippet}</code></pre>
-                  <button
-                    type="button"
-                    class="copy-btn"
-                    @click=${() => this.copySnippet(f.id, f.fixSnippet!)}
-                  >
-                    ${copyLabel}
-                  </button>
-                </div>
-              `
-            : null
-        }
+        <gf-finding-diff .finding=${f}></gf-finding-diff>
         <a class="doc-link" href=${f.docUrl} target="_blank" rel="noopener noreferrer">
           <span>${f.docLabel}</span>
           <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">

@@ -202,80 +202,6 @@ export class GfIssueList extends LitElement {
       color: var(--ink);
     }
 
-    .matched-wrap {
-      margin: 8px 0 10px;
-    }
-
-    .matched-label {
-      display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 8px;
-      flex-wrap: wrap;
-      font-size: 11px;
-      font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-      color: var(--ink-muted);
-      margin-bottom: 4px;
-    }
-
-    .selector-hint {
-      font-family: var(--font-mono);
-      font-size: 11px;
-      font-weight: 400;
-      text-transform: none;
-      letter-spacing: 0;
-      color: var(--ink-muted);
-    }
-
-    .matched-code {
-      margin: 0;
-      padding: 8px 10px;
-      background: var(--surface-subtle);
-      color: var(--ink);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-      font-size: 12px;
-      overflow-x: auto;
-      line-height: 1.45;
-      white-space: pre-wrap;
-      word-break: break-word;
-    }
-
-    .snippet-wrap {
-      position: relative;
-      margin: 8px 0 10px;
-    }
-
-    pre {
-      margin: 0;
-      padding: 10px 12px;
-      background: #16191f;
-      color: #eef2f7;
-      border-radius: var(--radius-sm);
-      font-size: 12px;
-      overflow-x: auto;
-      line-height: 1.5;
-    }
-
-    .copy-btn {
-      position: absolute;
-      top: 6px;
-      right: 6px;
-      background: rgba(255, 255, 255, 0.12);
-      color: #eef2f7;
-      border: 1px solid rgba(255, 255, 255, 0.22);
-      border-radius: 4px;
-      padding: 2px 8px;
-      font-size: 11px;
-      cursor: pointer;
-    }
-
-    .copy-btn:hover {
-      background: rgba(255, 255, 255, 0.22);
-    }
-
     .doc-link {
       display: inline-flex;
       align-items: center;
@@ -304,7 +230,11 @@ export class GfIssueList extends LitElement {
     }
 
     .raw-log {
-      margin-top: 8px;
+      margin: 8px 0 0;
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      font-size: 12px;
+      line-height: 1.5;
       background: var(--surface-subtle);
       color: var(--ink);
       border: 1px solid var(--border);
@@ -343,7 +273,6 @@ export class GfIssueList extends LitElement {
   @property({ type: Number }) totalForms = 0;
 
   @state() private severityFilter: SeverityFilter = 'all';
-  @state() private copiedId = '';
 
   private ownerLabel(owner: Finding['owner']): string {
     if (owner === 'site') return 'Site fix';
@@ -357,18 +286,6 @@ export class GfIssueList extends LitElement {
     if (stage === 'filled') return 'Filled';
     if (stage === 'postFillJs') return 'Post-fill JS';
     return 'Saved';
-  }
-
-  private async copySnippet(id: string, text: string): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(text);
-      this.copiedId = id;
-      setTimeout(() => {
-        if (this.copiedId === id) this.copiedId = '';
-      }, 1500);
-    } catch {
-      // Clipboard may be unavailable in restricted contexts.
-    }
   }
 
   private inspectForm(item: SessionIssueItem): void {
@@ -388,45 +305,6 @@ export class GfIssueList extends LitElement {
 
   private browseForms(): void {
     this.dispatchEvent(new CustomEvent('browse-forms', { bubbles: true, composed: true }));
-  }
-
-  private renderMatchedHtml(finding: Finding) {
-    if (!finding.matchedHtml && !finding.selector) return null;
-    const locParts: string[] = [];
-    if (finding.selector) locParts.push(finding.selector);
-    if (finding.line !== undefined) locParts.push(`line ${finding.line}`);
-    const locText = locParts.join(' · ');
-    return html`
-      <div class="matched-wrap">
-        <div class="matched-label">
-          <span>${finding.matchedHtml ? 'Matched HTML' : 'Target element'}</span>
-          ${locText ? html`<span class="selector-hint">${locText}</span>` : null}
-        </div>
-        ${
-          finding.matchedHtml
-            ? html`<pre class="matched-code"><code>${finding.matchedHtml}</code></pre>`
-            : null
-        }
-      </div>
-    `;
-  }
-
-  private renderSnippet(finding: Finding) {
-    if (!finding.fixSnippet) return null;
-    const copyLabel = this.copiedId === finding.id ? 'Copied' : 'Copy';
-    const snippet = finding.fixSnippet;
-    return html`
-      <div class="snippet-wrap">
-        <pre><code>${snippet}</code></pre>
-        <button
-          type="button"
-          class="copy-btn"
-          @click=${() => this.copySnippet(finding.id, snippet)}
-        >
-          ${copyLabel}
-        </button>
-      </div>
-    `;
   }
 
   private renderRawLogs(rawEntries: RawLogEntry[], matchedHtml?: string) {
@@ -482,7 +360,7 @@ ${entry.text}</pre>`;
         </div>
 
         <p class="explanation">${f.explanation}</p>
-        ${this.renderMatchedHtml(f)} ${this.renderSnippet(f)}
+        <gf-finding-diff .finding=${f}></gf-finding-diff>
 
         <a class="doc-link" href=${f.docUrl} target="_blank" rel="noopener noreferrer">
           <span>${f.docLabel}</span>

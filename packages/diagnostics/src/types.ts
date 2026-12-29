@@ -43,7 +43,12 @@ export interface Finding {
   line?: number;
   title: string;
   explanation: string;
+  problemSummary?: string;
+  fixSummary?: string;
   matchedHtml?: string;
+  observedCode?: string;
+  problemHighlights?: string[];
+  fixHighlights?: string[];
   fixSnippet?: string;
   docUrl: string;
   docLabel: string;

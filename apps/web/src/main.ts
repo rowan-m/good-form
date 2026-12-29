@@ -1,6 +1,7 @@
 import './styles.css';
 import './components/gf-drop-zone.js';
 import './components/gf-snapshot-modal.js';
+import './components/gf-finding-diff.js';
 import './components/gf-issue-list.js';
 import './components/gf-form-list.js';
 import './components/gf-field-table.js';

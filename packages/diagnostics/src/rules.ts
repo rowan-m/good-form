@@ -1,4 +1,5 @@
 import type { FieldRecord, FormTimeline, SessionModel } from '@good-form/parsers';
+import { enrichFindingPresentation } from './present.js';
 import type {
   DiagnosisFilterOptions,
   FieldDisplaySummary,
@@ -777,7 +778,7 @@ function diagnoseForm(form: FormTimeline, formIndexInMarker = 0): FormDiagnosis 
   const fieldByKey = new Map(form.fields.map((f) => [f.key, f]));
   const push = (f: Omit<Finding, 'id' | 'formId'>): void => {
     const matchedField = f.fieldKey ? fieldByKey.get(f.fieldKey) : undefined;
-    findings.push({
+    const base: Finding = {
       id: `${form.id}-d${++seq}`,
       formId: form.id,
       sourceFile: form.sourceFile,
@@ -785,7 +786,8 @@ function diagnoseForm(form: FormTimeline, formIndexInMarker = 0): FormDiagnosis 
       selector: f.selector ?? matchedField?.selector,
       line: f.line ?? matchedField?.line,
       ...f,
-    });
+    };
+    findings.push(enrichFindingPresentation(base, matchedField, form));
   };
 
   const formHasAnyVisibleField = form.fields.some((f) => f.isVisible === true);
@@ -1737,6 +1739,18 @@ function diagnoseForm(form: FormTimeline, formIndexInMarker = 0): FormDiagnosis 
         ? `<form action="/signup" method="post">\n  <input name="username" type="email" autocomplete="username">\n  <input name="new-password" type="password" autocomplete="new-password">\n  <input name="confirm-password" type="password" autocomplete="new-password">\n</form>`
         : `<form action="/login" method="post">\n  <input name="username" type="email" autocomplete="username">\n  <input name="password" type="password" autocomplete="current-password">\n</form>`;
 
+      const pmProblemHighlights = nonPwWithPwToken.flatMap((bad) => [
+        ...(bad.inputType ? [`type="${bad.inputType}"`] : []),
+        ...(bad.autocompleteAttr ? [`autocomplete="${bad.autocompleteAttr}"`] : []),
+      ]);
+      const pmFixSummary = isSignUpFlow
+        ? 'Use type="password" with 1 username and up to 2 new-password fields'
+        : 'Use type="password" with 1 username and 1 current-password field';
+      const pmFixHighlights = [
+        'type="password"',
+        isSignUpFlow ? 'autocomplete="new-password"' : 'autocomplete="current-password"',
+      ];
+
       push({
         ruleId: 'gpm-autocomplete-invariants-broken',
         stage: 'classified',
@@ -1746,7 +1760,11 @@ function diagnoseForm(form: FormTimeline, formIndexInMarker = 0): FormDiagnosis 
         fieldLabel: involvedField ? fieldDisplayLabel(involvedField) : undefined,
         title: 'Password Manager autocomplete rules violated (hints ignored)',
         explanation: `Chrome Password Manager enforces strict per-form rules and silently ignores all autocomplete attributes on a form if any one fails: ${violations.join('; ')}.`,
+        problemSummary: violations.join('; '),
+        fixSummary: pmFixSummary,
         matchedHtml: involvedField?.outerHtmlSnippet,
+        problemHighlights: pmProblemHighlights.length > 0 ? pmProblemHighlights : undefined,
+        fixHighlights: pmFixHighlights,
         fixSnippet: pmFixSnippet,
         docUrl: DOCS.signIn.url,
         docLabel: DOCS.signIn.label,
@@ -1822,6 +1840,27 @@ function diagnoseForm(form: FormTimeline, formIndexInMarker = 0): FormDiagnosis 
         fixSnippet = `// Verify your input/change formatting handler preserves a valid value for form submission`;
       }
 
+      const oldShort = oldDesc.replace(' (values scrubbed for privacy)', '');
+      const newShort = newDesc.replace(' (values scrubbed for privacy)', '');
+      let jsProblemSummary: string;
+      let jsFixSummary: string;
+      let jsObserved: string;
+      if (cleared) {
+        jsProblemSummary = `Page JS cleared autofilled value (${oldShort} -> empty)`;
+        jsFixSummary = 'Sync controlled state on input/change instead of clearing input.value';
+        jsObserved = `${fieldLabel} (name="${field.name || '(none)'}"): filled ${oldShort} -> "" (cleared by page JS)`;
+      } else if (truncated) {
+        jsProblemSummary = `Page JS shortened autofilled value (${oldShort} -> ${newShort})`;
+        jsFixSummary = isPhone
+          ? 'Use autocomplete="tel-national" and avoid slicing values in JS or maxlength'
+          : 'Avoid truncating autofilled values in JS or short maxlength attributes';
+        jsObserved = `${fieldLabel} (name="${field.name || '(none)'}"): filled ${oldShort} -> ${newShort}`;
+      } else {
+        jsProblemSummary = `Page JS reformatted autofilled value ("${mod.oldStructure}" -> "${mod.newStructure}")`;
+        jsFixSummary = 'Confirm the reformatted value passes form validation';
+        jsObserved = `${fieldLabel} (name="${field.name || '(none)'}"): "${mod.oldStructure}" -> "${mod.newStructure}"`;
+      }
+
       push({
         ruleId: 'js-clobbered-autofill',
         stage: 'postFillJs',
@@ -1831,6 +1870,10 @@ function diagnoseForm(form: FormTimeline, formIndexInMarker = 0): FormDiagnosis 
         fieldLabel,
         title,
         explanation,
+        problemSummary: jsProblemSummary,
+        fixSummary: jsFixSummary,
+        observedCode: jsObserved,
+        problemHighlights: cleared ? ['"" (cleared by page JS)'] : undefined,
         fixSnippet,
         docUrl: isPhone && !cleared ? DOCS.payment.url : DOCS.autofillEvent.url,
         docLabel: isPhone && !cleared ? DOCS.payment.label : DOCS.autofillEvent.label,

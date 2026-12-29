@@ -13,11 +13,22 @@ function formatFindingBlock(finding: Finding): string[] {
 
   out.push(`- **[${finding.severity.toUpperCase()} · ${ownerTag}] ${finding.title}**`);
   out.push(`  ${finding.explanation}`);
-  if (finding.selector || finding.line !== undefined) {
+  if (finding.problemSummary) {
     const locParts: string[] = [];
     if (finding.selector) locParts.push(`\`${finding.selector}\``);
     if (finding.line !== undefined) locParts.push(`line ${finding.line}`);
-    out.push(`  Target: ${locParts.join(' · ')}`);
+    const locSuffix = locParts.length > 0 ? ` (${locParts.join(' · ')})` : '';
+    out.push(`  - **Problem:** ${finding.problemSummary}${locSuffix}`);
+  } else if (finding.selector || finding.line !== undefined) {
+    const locParts: string[] = [];
+    if (finding.selector) locParts.push(`\`${finding.selector}\``);
+    if (finding.line !== undefined) locParts.push(`line ${finding.line}`);
+    out.push(`  - **Target:** ${locParts.join(' · ')}`);
+  }
+  const currentCode = finding.matchedHtml || finding.observedCode;
+  if (currentCode && !currentCode.includes('\n')) {
+    const codeLabel = finding.matchedHtml ? 'Current HTML' : 'Observed';
+    out.push(`  - **${codeLabel}:** \`${currentCode}\``);
   }
   if (finding.fixSnippet) {
     const trimmedSnippet = finding.fixSnippet.trimStart();
@@ -27,13 +38,15 @@ function formatFindingBlock(finding: Finding): string[] {
       trimmedSnippet.startsWith('input.')
         ? 'js'
         : 'html';
-    out.push(`  \`\`\`${fenceLang}`);
+    const fixHeading = finding.fixSummary ? `**Fix:** ${finding.fixSummary}` : '**Fix:**';
+    out.push(`  - ${fixHeading}`);
+    out.push(`    \`\`\`${fenceLang}`);
     for (const sl of finding.fixSnippet.split('\n')) {
-      out.push(`  ${sl}`);
+      out.push(`    ${sl}`);
     }
-    out.push('  ```');
+    out.push('    ```');
   }
-  out.push(`  Docs: ${finding.docUrl}`);
+  out.push(`  - **Docs:** ${finding.docUrl}`);
   return out;
 }
 

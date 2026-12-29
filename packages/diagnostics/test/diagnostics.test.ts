@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { parseInternalsSessionNode, parsePageHtmlAsDomSnapshotNode } from '@good-form/parsers/node';
 import {
   buildFieldDisplaySummaries,
+  buildFindingDiffSpans,
   diagnoseSession,
   diffMarkers,
   filterDiagnosis,
@@ -535,5 +536,87 @@ describe('@good-form/diagnostics (Chrome 158 dual-log fixtures)', () => {
       (f) => f.ruleId === 'missing-or-unrecognised-autocomplete' && f.fieldLabel?.includes('Email'),
     );
     expect(emailAc?.fixSnippet).toContain('autocomplete="username"');
+  });
+
+  it('produces structured Problem/Fix summaries, observed Chrome code, and attribute-level diff highlights', () => {
+    const html = `<!doctype html><html><body>
+      <form id="checkout">
+        <label for="email">Email</label>
+        <input id="email" name="email" type="email" autocomplete="username email" />
+        <label for="contact-email">Work email</label>
+        <input id="contact-email" type="email" required />
+      </form>
+    </body></html>`;
+    const diag = diagnoseSession(
+      parsePageHtmlAsDomSnapshotNode(html, {
+        fileName: 'checkout.html',
+        url: 'https://shop.example/checkout',
+      }),
+    );
+    const findings = diag.markers[0]!.forms[0]!.findings;
+
+    const badAc = findings.find(
+      (f) =>
+        f.ruleId === 'missing-or-unrecognised-autocomplete' && f.title.includes('username email'),
+    )!;
+    expect(badAc.problemSummary).toContain('autocomplete="username email"');
+    expect(badAc.fixSummary).toContain('autocomplete="email"');
+
+    const badAcDiff = buildFindingDiffSpans(badAc);
+    expect(badAcDiff.currentSource).toBe('html');
+    expect(badAcDiff.fixKind).toBe('html');
+    const delTokens = badAcDiff.currentLines
+      .flat()
+      .filter((s) => s.kind === 'del')
+      .map((s) => s.text);
+    const addTokens = badAcDiff.fixLines
+      .flat()
+      .filter((s) => s.kind === 'add')
+      .map((s) => s.text);
+    expect(delTokens).toContain('autocomplete="username email"');
+    expect(addTokens).toContain('autocomplete="email"');
+
+    const missingName = findings.find((f) => f.ruleId === 'missing-field-name')!;
+    expect(missingName.problemSummary).toContain('Missing attribute: name');
+    expect(missingName.fixSummary).toContain('Add name="contact-email"');
+    const missingNameDiff = buildFindingDiffSpans(missingName);
+    const addedAttrs = missingNameDiff.fixLines
+      .flat()
+      .filter((s) => s.kind === 'add')
+      .map((s) => s.text);
+    expect(addedAttrs).toContain('name="contact-email"');
+
+    // Markdown includes explicit Problem, Current HTML, and Fix labels
+    const md = formatDiagnosisMarkdown(diag);
+    expect(md).toContain('**Problem:**');
+    expect(md).toContain('**Current HTML:**');
+    expect(md).toContain('**Fix:**');
+
+    // Chrome internals-only logs synthesize observedCode and detect JS fixes
+    const internalsDiag = diagnoseSession(
+      parseInternalsSessionNode([
+        { html: afHtml, fileName: 'autofill-internals-sample.html' },
+        { html: pwmHtml, fileName: 'password-manager-internals-sample.html' },
+      ]),
+    );
+    const jsFinding = internalsDiag.findings.find((f) => f.ruleId === 'js-clobbered-autofill')!;
+    expect(jsFinding.problemSummary).toContain('Page JS cleared');
+    expect(jsFinding.fixSummary).toContain('Sync controlled state');
+    expect(jsFinding.observedCode).toContain('cleared by page JS');
+    const jsDiff = buildFindingDiffSpans(jsFinding);
+    expect(jsDiff.currentSource).toBe('chrome-log');
+    expect(jsDiff.fixKind).toBe('js');
+
+    const pmFinding = internalsDiag.findings.find(
+      (f) => f.ruleId === 'gpm-autocomplete-invariants-broken',
+    )!;
+    expect(pmFinding.observedCode).toContain('type="text"');
+    expect(pmFinding.observedCode).toContain('autocomplete="new-password"');
+    const pmDiff = buildFindingDiffSpans(pmFinding);
+    const pmDels = pmDiff.currentLines
+      .flat()
+      .filter((s) => s.kind === 'del')
+      .map((s) => s.text);
+    expect(pmDels).toContain('type="text"');
   });
 });

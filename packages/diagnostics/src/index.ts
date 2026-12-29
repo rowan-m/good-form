@@ -10,3 +10,4 @@ export {
 } from './rules.js';
 export { diffMarkers } from './diff.js';
 export { formatDiagnosisJson, formatDiagnosisMarkdown } from './format.js';
+export { buildFindingDiffSpans, type CodeSpan, type FindingDiffView } from './highlight.js';
