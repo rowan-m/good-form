@@ -14,6 +14,8 @@ export interface DomLabelSnapshot {
   /** Index of an adjacent unlinked control inside the same form when no `for` or nesting is used. */
   nearbyFieldIndex?: number;
   formDomIndex: number | null;
+  selector?: string;
+  line?: number;
   outerHtmlSnippet?: string;
 }
 
@@ -40,6 +42,8 @@ export interface DomFieldSnapshot {
   required?: boolean;
   inputMode?: string;
   maxLength?: number;
+  selector?: string;
+  line?: number;
   outerHtmlSnippet?: string;
 }
 
@@ -147,7 +151,14 @@ export interface FieldRecord {
   brokenAriaLabelledByIds?: string[];
   duplicateIdCount?: number;
   placeholder?: string;
+  tag?: 'input' | 'select' | 'textarea';
   inputType?: string;
+  required?: boolean;
+  inputMode?: string;
+  maxLength?: number;
+  selector?: string;
+  line?: number;
+  outerHtmlSnippet?: string;
   autocompleteAttr?: string;
   autocompleteAttrPresent?: boolean;
   isVisible?: boolean;
@@ -211,6 +222,9 @@ export interface FormTimeline {
   markerIndex: number;
   markerLabel: string;
   origin: string;
+  sourceFile?: string;
+  pageUrl?: string;
+  pageTitle?: string;
   actionUrl?: string;
   formName?: string;
   formAutocompleteAttr?: string | null;
@@ -250,6 +264,7 @@ export type HtmlDocumentParser = (html: string) => Document;
 
 export interface ParseOptions {
   fileName?: string;
+  url?: string;
   parseHtml?: HtmlDocumentParser;
 }
 

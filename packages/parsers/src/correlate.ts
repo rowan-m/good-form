@@ -111,6 +111,19 @@ function mergeFieldsIntoTarget(
   if (incoming.label && !existing.label) existing.label = incoming.label;
   if (incoming.name && !existing.name) existing.name = incoming.name;
   if (incoming.placeholder && !existing.placeholder) existing.placeholder = incoming.placeholder;
+  if (incoming.tag && !existing.tag) existing.tag = incoming.tag;
+  if (incoming.required !== undefined && existing.required === undefined) {
+    existing.required = incoming.required;
+  }
+  if (incoming.inputMode && !existing.inputMode) existing.inputMode = incoming.inputMode;
+  if (incoming.maxLength !== undefined && existing.maxLength === undefined) {
+    existing.maxLength = incoming.maxLength;
+  }
+  if (incoming.selector && !existing.selector) existing.selector = incoming.selector;
+  if (incoming.line !== undefined && existing.line === undefined) existing.line = incoming.line;
+  if (incoming.outerHtmlSnippet && !existing.outerHtmlSnippet) {
+    existing.outerHtmlSnippet = incoming.outerHtmlSnippet;
+  }
   if (incoming.overallType && !existing.overallType) existing.overallType = incoming.overallType;
   if (incoming.htmlType && !existing.htmlType) existing.htmlType = incoming.htmlType;
   if (incoming.heuristicType && !existing.heuristicType) {
@@ -157,7 +170,10 @@ function mergeFieldsIntoTarget(
   }
 }
 
-function mergeForms(target: FormTimeline, incoming: FormTimeline): void {
+function mergeFormMetadata(target: FormTimeline, incoming: FormTimeline): void {
+  if (incoming.sourceFile && !target.sourceFile) target.sourceFile = incoming.sourceFile;
+  if (incoming.pageUrl && !target.pageUrl) target.pageUrl = incoming.pageUrl;
+  if (incoming.pageTitle && !target.pageTitle) target.pageTitle = incoming.pageTitle;
   if (incoming.actionUrl && !target.actionUrl) target.actionUrl = incoming.actionUrl;
   if (incoming.formName && !target.formName) target.formName = incoming.formName;
   if (incoming.formAutocompleteAttr !== undefined && target.formAutocompleteAttr === undefined) {
@@ -168,6 +184,10 @@ function mergeForms(target: FormTimeline, incoming: FormTimeline): void {
     target.isSyntheticUnowned = incoming.formRendererId === '0';
   }
   if (incoming.pmParsingOutput) target.pmParsingOutput = incoming.pmParsingOutput;
+}
+
+function mergeForms(target: FormTimeline, incoming: FormTimeline): void {
+  mergeFormMetadata(target, incoming);
   if (incoming.domLabels && incoming.domLabels.length > 0) {
     target.domLabels = [...(target.domLabels ?? []), ...incoming.domLabels.map((l) => ({ ...l }))];
   }
@@ -205,8 +225,83 @@ function originsCompatible(a: string, b: string): boolean {
   return false;
 }
 
+function trimTrailingSlashes(path: string): string {
+  let end = path.length;
+  while (end > 0 && path.charAt(end - 1) === '/') end -= 1;
+  return path.slice(0, end);
+}
+
+function normalizeComparableUrl(raw: string | undefined): string | null {
+  if (!raw || raw === 'unknown' || raw === 'about:blank') return null;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      const path = trimTrailingSlashes(parsed.pathname) || '/';
+      return `${parsed.origin}${path}`;
+    }
+    return raw;
+  } catch {
+    return raw;
+  }
+}
+
+function pagesCompatible(existing: FormTimeline, incoming: FormTimeline): boolean {
+  if (!originsCompatible(existing.origin, incoming.origin)) return false;
+  const urlA = normalizeComparableUrl(existing.pageUrl);
+  const urlB = normalizeComparableUrl(incoming.pageUrl);
+  if (urlA && urlB && urlA !== urlB) return false;
+  if (
+    existing.sources.includes('dom-snapshot') &&
+    incoming.sources.includes('dom-snapshot') &&
+    existing.sourceFile &&
+    incoming.sourceFile &&
+    existing.sourceFile !== incoming.sourceFile
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function namespaceSessionRawLogs(session: SessionModel, prefix: string): SessionModel {
+  const remap = (id: string): string => `${prefix}:${id}`;
+  const rawLogs: SessionModel['rawLogs'] = Object.fromEntries(
+    Object.entries(session.rawLogs).map(([id, entry]) => {
+      const newId = remap(id);
+      return [newId, { ...entry, id: newId }];
+    }),
+  );
+  const markers: MarkerBucket[] = session.markers.map((m) => ({
+    ...m,
+    forms: m.forms.map((form) => ({
+      ...form,
+      abortReasons: form.abortReasons.map((a) => ({ ...a, rawLogId: remap(a.rawLogId) })),
+      fillEvents: form.fillEvents.map((e) => ({ ...e, rawLogId: remap(e.rawLogId) })),
+      rationalizationNotes: form.rationalizationNotes.map((n) => ({
+        ...n,
+        rawLogId: remap(n.rawLogId),
+      })),
+      submissionEvents: form.submissionEvents.map((e) => ({ ...e, rawLogId: remap(e.rawLogId) })),
+      pmParsingOutput: form.pmParsingOutput
+        ? { ...form.pmParsingOutput, rawLogId: remap(form.pmParsingOutput.rawLogId) }
+        : undefined,
+      fields: form.fields.map((field) => ({
+        ...field,
+        heuristicMatches: field.heuristicMatches.map((h) => ({
+          ...h,
+          rawLogId: remap(h.rawLogId),
+        })),
+        fillAttempts: field.fillAttempts.map((a) => ({ ...a, rawLogId: remap(a.rawLogId) })),
+        jsModifications: field.jsModifications.map((j) => ({ ...j, rawLogId: remap(j.rawLogId) })),
+        rawLogIds: field.rawLogIds.map(remap),
+      })),
+      rawLogIds: form.rawLogIds.map(remap),
+    })),
+  }));
+  return { ...session, markers, rawLogs };
+}
+
 function scoreDomFormMatch(existing: FormTimeline, incoming: FormTimeline): number {
-  if (!originsCompatible(existing.origin, incoming.origin)) return 0;
+  if (!pagesCompatible(existing, incoming)) return 0;
   if (existing.isSyntheticUnowned !== incoming.isSyntheticUnowned) return 0;
 
   let score = 0;
@@ -256,12 +351,14 @@ export function correlateSessions(sessions: SessionModel[]): SessionModel {
   if (sessions.length === 1) return sessions[0]!;
 
   // Process browser internals logs before DOM snapshots so renderer IDs and signatures anchor forms.
-  const orderedSessions = [...sessions].sort((a, b) => {
-    const aDomOnly = a.metadata.sources.length === 1 && a.metadata.sources[0] === 'dom-snapshot';
-    const bDomOnly = b.metadata.sources.length === 1 && b.metadata.sources[0] === 'dom-snapshot';
-    if (aDomOnly === bDomOnly) return 0;
-    return aDomOnly ? 1 : -1;
-  });
+  const orderedSessions = [...sessions]
+    .sort((a, b) => {
+      const aDomOnly = a.metadata.sources.length === 1 && a.metadata.sources[0] === 'dom-snapshot';
+      const bDomOnly = b.metadata.sources.length === 1 && b.metadata.sources[0] === 'dom-snapshot';
+      if (aDomOnly === bDomOnly) return 0;
+      return aDomOnly ? 1 : -1;
+    })
+    .map((s, idx) => namespaceSessionRawLogs(s, `s${idx}`));
 
   const sources = new Set(orderedSessions.flatMap((s) => s.metadata.sources));
   const fileNames = sessions.flatMap((s) => s.metadata.fileNames);
@@ -281,21 +378,36 @@ export function correlateSessions(sessions: SessionModel[]): SessionModel {
 
     for (const m of s.markers) {
       let targetIndex = m.index;
-      // If a single DOM snapshot has default markerIndex 0 while internals captured a single
-      // non-zero marker (e.g. "#1 Capture"), pair them when origins match.
-      if (isDomSession && m.index === 0 && !markerMap.has(0) && markerMap.size === 1) {
-        const onlyBucket = Array.from(markerMap.values())[0]!;
-        const originsOverlap = m.forms.some((df) =>
-          onlyBucket.forms.some((ef) => originsCompatible(ef.origin, df.origin)),
-        );
-        if (originsOverlap) {
-          targetIndex = onlyBucket.index;
+      let targetLabel = m.label;
+      // If a DOM snapshot has default markerIndex 0 while internals captured numbered markers
+      // (no marker 0), pair it into the best-matching marker bucket when forms/origins overlap.
+      if (isDomSession && m.index === 0 && !markerMap.has(0) && markerMap.size >= 1) {
+        let bestBucket: MarkerBucket | undefined;
+        let bestScore = -1;
+        for (const candidate of markerMap.values()) {
+          let bucketScore = 0;
+          let originOverlap = false;
+          for (const df of m.forms) {
+            for (const ef of candidate.forms) {
+              if (originsCompatible(ef.origin, df.origin)) originOverlap = true;
+              bucketScore += scoreDomFormMatch(ef, df);
+            }
+          }
+          if (originOverlap && bucketScore > bestScore) {
+            bestScore = bucketScore;
+            bestBucket = candidate;
+          }
+        }
+        if (bestBucket) {
+          targetIndex = bestBucket.index;
+        } else if (targetLabel === 'Initial capture') {
+          targetLabel = 'DOM snapshot';
         }
       }
 
       let bucket = markerMap.get(targetIndex);
       if (!bucket) {
-        bucket = { index: targetIndex, label: m.label, forms: [] };
+        bucket = { index: targetIndex, label: targetLabel, forms: [] };
         markerMap.set(targetIndex, bucket);
       }
 
@@ -304,7 +416,7 @@ export function correlateSessions(sessions: SessionModel[]): SessionModel {
       for (const form of m.forms) {
         let match = bucket.forms.find(
           (existing) =>
-            existing.origin === form.origin &&
+            pagesCompatible(existing, form) &&
             ((form.formSignature && existing.formSignature === form.formSignature) ||
               (form.formRendererId !== undefined &&
                 existing.formRendererId === form.formRendererId &&

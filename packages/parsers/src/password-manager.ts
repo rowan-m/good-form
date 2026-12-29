@@ -15,6 +15,7 @@ interface ParsedPmFormBlock {
   alternativeFormSignature?: string;
   structuralFormSignature?: string;
   origin: string;
+  pageUrl?: string;
   actionUrl?: string;
   formName?: string;
   formRendererId?: string;
@@ -95,6 +96,7 @@ function parsePmFormBlock(text: string, rawLogId: string): ParsedPmFormBlock | n
   let alternativeFormSignature: string | undefined;
   let structuralFormSignature: string | undefined;
   let origin = 'unknown';
+  let pageUrl: string | undefined;
   let actionUrl: string | undefined;
   let formName: string | undefined;
   let formRendererId: string | undefined;
@@ -121,7 +123,10 @@ function parsePmFormBlock(text: string, rawLogId: string): ParsedPmFormBlock | n
       alternativeFormSignature = normalizeSignature(v);
     else if (k === 'structural signature of form') structuralFormSignature = normalizeSignature(v);
     else if (k === 'origin' || k === 'main frame origin') {
-      if (v && origin === 'unknown') origin = extractOrigin(v);
+      if (v && origin === 'unknown') {
+        origin = extractOrigin(v);
+        if (/^https?:\/\//i.test(v)) pageUrl = v;
+      }
     } else if (k === 'action') {
       if (v && v !== 'Invalid URL') actionUrl = v;
     } else if (k === 'form name') {
@@ -137,6 +142,7 @@ function parsePmFormBlock(text: string, rawLogId: string): ParsedPmFormBlock | n
     alternativeFormSignature,
     structuralFormSignature,
     origin,
+    pageUrl,
     actionUrl,
     formName,
     formRendererId,
@@ -149,6 +155,7 @@ function parsePmOutputBlock(
   rawLogId: string,
 ): {
   origin: string;
+  pageUrl?: string;
   actionUrl?: string;
   output: PasswordManagerParseOutput;
 } | null {
@@ -271,6 +278,8 @@ export function parsePasswordManagerInternalsDocument(
           markerIndex: currentMarker.index,
           markerLabel: currentMarker.label,
           origin: formBlock.origin,
+          sourceFile: fileName,
+          pageUrl: formBlock.pageUrl,
           actionUrl: formBlock.actionUrl,
           formName: formBlock.formName,
           formRendererId: formBlock.formRendererId,

@@ -1,12 +1,14 @@
 import { LitElement, css, html } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
+import { repeat } from 'lit/directives/repeat.js';
 import type { RawLogEntry } from '@good-form/parsers';
 import type { Finding, Severity } from '@good-form/diagnostics';
 
 export interface SessionIssueItem {
   formKey: string;
   formName: string;
-  origin: string;
+  pageLabel: string;
+  pageTitle?: string;
   markerIndex: number;
   markerLabel: string;
   finding: Finding;
@@ -200,6 +202,47 @@ export class GfIssueList extends LitElement {
       color: var(--ink);
     }
 
+    .matched-wrap {
+      margin: 8px 0 10px;
+    }
+
+    .matched-label {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--ink-muted);
+      margin-bottom: 4px;
+    }
+
+    .selector-hint {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 400;
+      text-transform: none;
+      letter-spacing: 0;
+      color: var(--ink-muted);
+    }
+
+    .matched-code {
+      margin: 0;
+      padding: 8px 10px;
+      background: var(--surface-subtle);
+      color: var(--ink);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      font-size: 12px;
+      overflow-x: auto;
+      line-height: 1.45;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
     .snippet-wrap {
       position: relative;
       margin: 8px 0 10px;
@@ -347,6 +390,27 @@ export class GfIssueList extends LitElement {
     this.dispatchEvent(new CustomEvent('browse-forms', { bubbles: true, composed: true }));
   }
 
+  private renderMatchedHtml(finding: Finding) {
+    if (!finding.matchedHtml && !finding.selector) return null;
+    const locParts: string[] = [];
+    if (finding.selector) locParts.push(finding.selector);
+    if (finding.line !== undefined) locParts.push(`line ${finding.line}`);
+    const locText = locParts.join(' · ');
+    return html`
+      <div class="matched-wrap">
+        <div class="matched-label">
+          <span>${finding.matchedHtml ? 'Matched HTML' : 'Target element'}</span>
+          ${locText ? html`<span class="selector-hint">${locText}</span>` : null}
+        </div>
+        ${
+          finding.matchedHtml
+            ? html`<pre class="matched-code"><code>${finding.matchedHtml}</code></pre>`
+            : null
+        }
+      </div>
+    `;
+  }
+
   private renderSnippet(finding: Finding) {
     if (!finding.fixSnippet) return null;
     const copyLabel = this.copiedId === finding.id ? 'Copied' : 'Copy';
@@ -365,12 +429,20 @@ export class GfIssueList extends LitElement {
     `;
   }
 
-  private renderRawLogs(rawEntries: RawLogEntry[]) {
-    if (rawEntries.length === 0) return null;
+  private renderRawLogs(rawEntries: RawLogEntry[], matchedHtml?: string) {
+    const filtered = rawEntries.filter(
+      (entry) =>
+        !(entry.source === 'dom-snapshot' && matchedHtml && matchedHtml.includes(entry.text)),
+    );
+    if (filtered.length === 0) return null;
+    const allDom = filtered.every((e) => e.source === 'dom-snapshot');
+    const summaryLabel = allDom
+      ? `Show DOM snapshot context (${filtered.length})`
+      : `Show raw Chrome log (${filtered.length})`;
     return html`
       <details>
-        <summary>Show raw log entries (${rawEntries.length})</summary>
-        ${rawEntries.map((entry) => {
+        <summary>${summaryLabel}</summary>
+        ${filtered.map((entry) => {
           const scopeText = entry.scope ? ` · ${entry.scope}` : '';
           return html`<pre class="raw-log">
 [${entry.source}${scopeText}]
@@ -402,14 +474,15 @@ ${entry.text}</pre>`;
         <div class="context">
           <strong>${item.formName}</strong>
           <span>·</span>
-          <span class="mono">${item.origin}</span>
+          <span class="mono">${item.pageLabel}</span>
+          ${item.pageTitle ? html`<span>(${item.pageTitle})</span>` : null}
           <span>·</span>
           <span>Stage: ${this.stageLabel(f.stage)}</span>
           ${markerTag}
         </div>
 
         <p class="explanation">${f.explanation}</p>
-        ${this.renderSnippet(f)}
+        ${this.renderMatchedHtml(f)} ${this.renderSnippet(f)}
 
         <a class="doc-link" href=${f.docUrl} target="_blank" rel="noopener noreferrer">
           <span>${f.docLabel}</span>
@@ -424,7 +497,7 @@ ${entry.text}</pre>`;
           </svg>
         </a>
 
-        ${this.renderRawLogs(item.rawEntries)}
+        ${this.renderRawLogs(item.rawEntries, f.matchedHtml)}
       </article>
     `;
   }
@@ -432,10 +505,11 @@ ${entry.text}</pre>`;
   private renderBody(visibleItems: SessionIssueItem[]) {
     if (this.items.length === 0) {
       const formLabel = this.totalForms === 1 ? 'form' : 'forms';
+      const browseLabel = `Browse ${this.totalForms} ${formLabel}`;
       const browseBtn =
         this.totalForms > 0
           ? html`<button type="button" class="inspect-btn" @click=${this.browseForms}>
-              Browse ${this.totalForms} ${formLabel}
+              ${browseLabel}
             </button>`
           : null;
       return html`
@@ -452,7 +526,15 @@ ${entry.text}</pre>`;
       `;
     }
 
-    return html`<div class="list">${visibleItems.map((item) => this.renderCard(item))}</div>`;
+    return html`
+      <div class="list">
+        ${repeat(
+          visibleItems,
+          (item) => `${item.formKey}::${item.finding.id}`,
+          (item) => this.renderCard(item),
+        )}
+      </div>
+    `;
   }
 
   render() {
@@ -466,12 +548,14 @@ ${entry.text}</pre>`;
     const formPlural = this.totalForms === 1 ? '' : 's';
 
     const infoActiveClass = this.severityFilter === 'info' ? 'sev-pill active' : 'sev-pill';
+    const infoAriaPressed = this.severityFilter === 'info' ? 'true' : 'false';
     const infoPill =
       infoCount > 0 || this.severityFilter === 'info'
         ? html`
             <button
               type="button"
               class=${infoActiveClass}
+              aria-pressed=${infoAriaPressed}
               @click=${() => {
                 this.severityFilter = 'info';
               }}
@@ -487,6 +571,7 @@ ${entry.text}</pre>`;
           <button
             type="button"
             class="sev-pill ${this.severityFilter === 'all' ? 'active' : ''}"
+            aria-pressed=${this.severityFilter === 'all' ? 'true' : 'false'}
             @click=${() => {
               this.severityFilter = 'all';
             }}
@@ -496,6 +581,7 @@ ${entry.text}</pre>`;
           <button
             type="button"
             class="sev-pill ${this.severityFilter === 'error' ? 'active' : ''}"
+            aria-pressed=${this.severityFilter === 'error' ? 'true' : 'false'}
             @click=${() => {
               this.severityFilter = 'error';
             }}
@@ -505,6 +591,7 @@ ${entry.text}</pre>`;
           <button
             type="button"
             class="sev-pill ${this.severityFilter === 'warning' ? 'active' : ''}"
+            aria-pressed=${this.severityFilter === 'warning' ? 'true' : 'false'}
             @click=${() => {
               this.severityFilter = 'warning';
             }}
@@ -515,7 +602,7 @@ ${entry.text}</pre>`;
         </div>
 
         <div class="summary-meta">
-          <span>Across ${this.totalForms} form${formPlural}</span>
+          <span>${`Across ${this.totalForms} form${formPlural}`}</span>
           <button type="button" class="link-btn" @click=${this.browseForms}>
             Browse by form →
           </button>

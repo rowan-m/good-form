@@ -1,12 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import {
   collectDomSnapshotFromDocument,
   detectInternalsLogKind,
   DOM_SNAPSHOT_COLLECTOR_SCRIPT,
+  DOM_SNAPSHOT_DEVTOOLS_SNIPPET,
   parseDomSnapshot,
+  tryParseDomSnapshotJson,
 } from '../src/index.js';
 import {
   nodeHtmlParser,
@@ -21,6 +24,7 @@ const pwmHtml = readFileSync(
   join(__dirname, 'fixtures/password-manager-internals-sample.html'),
   'utf-8',
 );
+const DOM_SNAPSHOT_SOURCE = 'dom-snapshot';
 
 describe('@good-form/parsers (Chrome 158 fixtures)', () => {
   it('auto-detects both Chrome internals HTML formats', () => {
@@ -110,10 +114,164 @@ describe('@good-form/parsers (Chrome 158 fixtures)', () => {
     expect(correlatedLogin!.sources).toContain('autofill-internals');
     expect(correlatedLogin!.sources).toContain('password-manager-internals');
     const emailField = correlatedLogin!.fields.find((f) => f.name === 'email');
-    expect(emailField?.autocompleteAttr).toBe('username_email');
+    expect(emailField?.autocompleteAttr).toBe('username email');
     expect(emailField?.overallType).toBe('EMAIL_ADDRESS');
     expect(emailField?.sources).toContain('autofill-internals');
     expect(emailField?.sources).toContain('password-manager-internals');
+  });
+
+  it('attributes LocalHeuristicDidNotFindEnoughFillableFields to the exact host form renderer id', () => {
+    const session = parseInternalsHtmlNode(afHtml, {
+      fileName: 'autofill-internals-sample.html',
+    });
+    const brokenMarker = session.markers[0]!;
+    const unownedForm = brokenMarker.forms.find((f) => f.isSyntheticUnowned);
+    const loginForm = brokenMarker.forms.find((f) => f.formName === 'login-form');
+
+    expect(unownedForm).toBeDefined();
+    expect(unownedForm!.abortReasons).toHaveLength(0);
+    expect(loginForm).toBeDefined();
+    expect(
+      loginForm!.abortReasons.some(
+        (a) => a.message === 'LocalHeuristicDidNotFindEnoughFillableFields',
+      ),
+    ).toBe(true);
+  });
+
+  it('parses raw HTML form snippets via parseInternalsHtml while rejecting non-form HTML', () => {
+    const rawFormHtml = `<!doctype html><html><body>
+      <form id="signup"><label>Email</label><input type="email" required /></form>
+    </body></html>`;
+
+    expect(detectInternalsLogKind(rawFormHtml, nodeHtmlParser)).toBeNull();
+
+    const parsed = parseInternalsHtmlNode(rawFormHtml, { fileName: 'signup.html' });
+    expect(parsed.metadata.sources).toEqual([DOM_SNAPSHOT_SOURCE]);
+    expect(parsed.markers[0]!.forms).toHaveLength(1);
+    expect(parsed.markers[0]!.forms[0]!.origin).toBe('signup.html');
+    expect(parsed.markers[0]!.forms[0]!.fields[0]!.required).toBe(true);
+    expect(parsed.markers[0]!.forms[0]!.fields[0]!.outerHtmlSnippet).toContain('<input');
+
+    expect(() => parseInternalsHtmlNode('<html><body>hello</body></html>')).toThrow(
+      /Unrecognised input format/,
+    );
+  });
+
+  it('correlates a DOM snapshot into a multi-marker session without adding a stray marker 0', () => {
+    const cardPageHtml = `<!doctype html><html><body>
+      <form id="card-form" name="card-form">
+        <label for="cc_name">Name on card</label><input id="cc_name" name="cc_name" autocomplete="cc-name" />
+        <label for="cc_num">Card number</label><input id="cc_num" name="cc_num" autocomplete="cc-number" />
+        <label for="cc_exp">Expiry</label><input id="cc_exp" name="cc_exp" autocomplete="cc-exp" />
+        <label for="cc_csc">CVC</label><input id="cc_csc" name="cc_csc" autocomplete="cc-csc" />
+        <label for="postalCode">Billing ZIP</label><input id="postalCode" name="postalCode" autocomplete="billing postal-code" />
+      </form>
+    </body></html>`;
+
+    const domSnapshot = collectDomSnapshotFromDocument(nodeHtmlParser(cardPageHtml), {
+      url: 'http://127.0.0.1:8080/',
+    });
+    const merged = parseInternalsSessionNode([
+      { html: afHtml, fileName: 'autofill-internals-sample.html' },
+      { html: JSON.stringify(domSnapshot), fileName: 'dom-snapshot.json' },
+    ]);
+
+    expect(merged.markers).toHaveLength(2);
+    const cardForm = merged.markers[0]!.forms.find((f) => f.formName === 'card-form');
+    expect(cardForm?.sources).toContain('autofill-internals');
+    expect(cardForm?.sources).toContain(DOM_SNAPSHOT_SOURCE);
+  });
+
+  it('namespaces rawLogs across multiple DOM snapshots and keeps multi-page forms separate with selectors and line numbers', () => {
+    const step1Html = `<!doctype html>
+<html>
+  <head><title>Step 1: Account</title></head>
+  <body>
+    <form id="checkout-form">
+      <label>Email</label>
+      <input id="acct-email" name="email" type="email" />
+    </form>
+  </body>
+</html>`;
+    const step2Html = `<!doctype html>
+<html>
+  <head><title>Step 2: Shipping</title></head>
+  <body>
+    <form id="checkout-form">
+      <label for="ship-zip">Postal code</label>
+      <input id="ship-zip" name="zip" type="text" autocomplete="postal-code" />
+    </form>
+  </body>
+</html>`;
+
+    const s1 = parsePageHtmlAsDomSnapshotNode(step1Html, {
+      fileName: 'step1.html',
+      url: 'https://shop.example/step1',
+    });
+    const s2 = parsePageHtmlAsDomSnapshotNode(step2Html, {
+      fileName: 'step2.html',
+      url: 'https://shop.example/step2',
+    });
+
+    // Selectors and 1-indexed line numbers on static HTML
+    const step1FormSingle = s1.markers[0]!.forms[0]!;
+    expect(step1FormSingle.fields[0]!.selector).toBe('form#checkout-form input#acct-email');
+    expect(step1FormSingle.fields[0]!.line).toBe(7);
+    expect(step1FormSingle.domLabels?.[0]?.line).toBe(6);
+    expect(s2.markers[0]!.forms[0]!.fields[0]!.selector).toBe('form#checkout-form input#ship-zip');
+    expect(s2.markers[0]!.forms[0]!.fields[0]!.line).toBe(7);
+
+    const merged = parseInternalsSessionNode([
+      {
+        html: JSON.stringify(
+          collectDomSnapshotFromDocument(nodeHtmlParser(step1Html), {
+            url: 'https://shop.example/step1',
+            rawHtml: step1Html,
+          }),
+        ),
+        fileName: 'step1.json',
+      },
+      {
+        html: JSON.stringify(
+          collectDomSnapshotFromDocument(nodeHtmlParser(step2Html), {
+            url: 'https://shop.example/step2',
+            rawHtml: step2Html,
+          }),
+        ),
+        fileName: 'step2.json',
+      },
+    ]);
+
+    const forms = merged.markers[0]!.forms;
+    expect(forms).toHaveLength(2);
+    const f1 = forms.find((f) => f.pageUrl === 'https://shop.example/step1')!;
+    const f2 = forms.find((f) => f.pageUrl === 'https://shop.example/step2')!;
+    expect(f1.sourceFile).toBe('step1.json');
+    expect(f1.pageTitle).toBe('Step 1: Account');
+    expect(f2.sourceFile).toBe('step2.json');
+    expect(f2.pageTitle).toBe('Step 2: Shipping');
+
+    // Verify rawLogs are namespaced and never cross-contaminate across snapshots
+    const rawLogMap = new Map(Object.entries(merged.rawLogs));
+    const f1RawTexts = f1.fields[0]!.rawLogIds.map((id) => rawLogMap.get(id)?.text ?? '');
+    const f2RawTexts = f2.fields[0]!.rawLogIds.map((id) => rawLogMap.get(id)?.text ?? '');
+    expect(f1RawTexts.some((t) => t.includes('acct-email'))).toBe(true);
+    expect(f1RawTexts.some((t) => t.includes('ship-zip'))).toBe(false);
+    expect(f2RawTexts.some((t) => t.includes('ship-zip'))).toBe(true);
+    expect(f2RawTexts.some((t) => t.includes('acct-email'))).toBe(false);
+
+    // Zero-form SPA shell emits a clear warning
+    const emptySpa = parsePageHtmlAsDomSnapshotNode(
+      '<html><body><div id="root"></div></body></html>',
+      {
+        fileName: 'spa.html',
+        url: 'https://spa.example/',
+      },
+    );
+    expect(emptySpa.markers[0]!.forms).toHaveLength(0);
+    expect(emptySpa.warnings.some((w) => w.includes('No forms or form controls were found'))).toBe(
+      true,
+    );
   });
 
   it('collects and correlates DOM snapshots including unlinked labels, button-group headings, and id-only fields', () => {
@@ -205,5 +363,55 @@ describe('@good-form/parsers (Chrome 158 fixtures)', () => {
     });
     expect(staticSession.markers[0]!.forms[0]!.fields).toHaveLength(2);
     expect(DOM_SNAPSHOT_COLLECTOR_SCRIPT).toContain('good-form-dom-snapshot');
+  });
+
+  it('executes the DevTools DOM snapshot snippet, copies JSON, logs confirmation, and returns the snapshot', () => {
+    const html = `<!doctype html><html><head><title>Checkout</title></head><body>
+      <form id="checkout">
+        <label for="email">Email</label>
+        <input id="email" name="email" type="email" autocomplete="email" />
+      </form>
+    </body></html>`;
+    const doc = nodeHtmlParser(html);
+    let copiedPayload = '';
+    const infoMessages: string[] = [];
+
+    const returned = runInNewContext(DOM_SNAPSHOT_DEVTOOLS_SNIPPET, {
+      document: doc,
+      location: { href: 'http://127.0.0.1:4174/checkout', origin: 'http://127.0.0.1:4174' },
+      copy: (text: string) => {
+        copiedPayload = text;
+      },
+      console: {
+        info: (msg: string) => {
+          infoMessages.push(msg);
+        },
+      },
+    }) as { format?: string; forms?: unknown[] };
+
+    expect(returned).toBeDefined();
+    expect(returned.format).toBe('good-form-dom-snapshot');
+    expect(returned.forms).toHaveLength(1);
+    expect(infoMessages).toHaveLength(1);
+    expect(infoMessages[0]).toContain('Copied DOM snapshot (1 form(s), 1 field(s))');
+
+    const parsed = tryParseDomSnapshotJson(copiedPayload);
+    expect(parsed).not.toBeNull();
+    expect(parsed?.forms[0]?.fields).toHaveLength(1);
+  });
+
+  it('emits tailored 0-form warnings for live JSON snapshots vs static HTML files', () => {
+    const emptySnapshot = collectDomSnapshotFromDocument(
+      nodeHtmlParser('<html><body><div id="root"></div></body></html>'),
+      { url: 'https://spa.example/checkout' },
+    );
+    const jsonSession = parseDomSnapshot(emptySnapshot, 'dom-snapshot.json');
+    expect(jsonSession.warnings).toHaveLength(1);
+    expect(jsonSession.warnings[0]).toContain('live DOM snapshot');
+    expect(jsonSession.warnings[0]).toContain('Shadow DOM');
+
+    const staticSession = parseDomSnapshot(emptySnapshot, 'checkout.html');
+    expect(staticSession.warnings).toHaveLength(1);
+    expect(staticSession.warnings[0]).toContain('capture a live DOM snapshot from Chrome DevTools');
   });
 });

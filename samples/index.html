@@ -4,6 +4,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>good-form sample test pages</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2316191f'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11.5' fill='none' stroke='%234ade80' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
+    />
     <link rel="stylesheet" href="./samples.css" />
   </head>
   <body>
@@ -22,8 +27,9 @@
         Chrome tab. Leave <strong>Display PII</strong> unchecked.
       </li>
       <li>
-        Open a sample page below, trigger autofill (or tick <em>Show test addresses</em> in DevTools
-        &rarr; Autofill), and submit the form.
+        Open a sample page below, trigger autofill (or open Chrome DevTools &rarr;
+        <em>More tools (&vellip;)</em> &rarr; <em>Autofill</em> &rarr; tick
+        <em>Show test addresses</em>), and submit the form.
       </li>
       <li>
         Click <strong>Download Log</strong> and drop the <code>.html</code> file into
@@ -70,12 +76,14 @@
         invalid compound <code>autocomplete="username email"</code>.
       </li>
       <li>
-        <a href="./broken-unowned.html">Unowned inputs &amp; aborted heuristic parsing</a> -
-        checkout inputs outside a <code>&lt;form&gt;</code> (synthetic form
-        <code>renderer id: 0</code>) plus a 2-field form that aborts local heuristics.
+        <a href="./broken-unowned.html"
+          >Inputs outside <code>&lt;form&gt;</code> &amp; skipped parsing</a
+        >
+        - checkout inputs outside any <code>&lt;form&gt;</code> element plus a 2-field form with too
+        few recognisable fields for Chrome's built-in guesswork.
       </li>
       <li>
-        <a href="./broken-password-manager.html">Password Manager invariant violations</a> -
+        <a href="./broken-password-manager.html">Password Manager rule violations</a> -
         <code>type="text"</code> with <code>autocomplete="new-password"</code>, duplicate
         <code>username</code>, and invalid <code>autocomplete="username email"</code> (capture
         <code>chrome://password-manager-internals</code>).

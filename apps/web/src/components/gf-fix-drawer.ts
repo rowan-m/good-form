@@ -13,10 +13,22 @@ export class GfFixDrawer extends LitElement {
     .drawer {
       background: var(--surface);
       border: 1px solid var(--border);
+      border-left: 3px solid var(--accent);
       border-radius: var(--radius-md);
       padding: 18px 20px;
       margin-top: 14px;
+      scroll-margin-top: 16px;
+      scroll-margin-bottom: 24px;
       box-shadow: var(--shadow-sm);
+    }
+
+    .drawer:focus {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .drawer:focus:not(:focus-visible) {
+      outline: none;
     }
 
     .header {
@@ -116,6 +128,47 @@ export class GfFixDrawer extends LitElement {
       font-size: 13px;
     }
 
+    .matched-wrap {
+      margin: 8px 0 10px;
+    }
+
+    .matched-label {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--ink-muted);
+      margin-bottom: 4px;
+    }
+
+    .selector-hint {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 400;
+      text-transform: none;
+      letter-spacing: 0;
+      color: var(--ink-muted);
+    }
+
+    .matched-code {
+      margin: 0;
+      padding: 8px 10px;
+      background: var(--surface-subtle);
+      color: var(--ink);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      font-size: 12px;
+      overflow-x: auto;
+      line-height: 1.45;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
     .snippet-wrap {
       position: relative;
       margin: 8px 0 10px;
@@ -206,6 +259,32 @@ export class GfFixDrawer extends LitElement {
 
   @state() private copiedId = '';
 
+  protected updated(changed: Map<string, unknown>): void {
+    if (changed.has('heading') || changed.has('findings')) {
+      const details = this.renderRoot.querySelector('details');
+      if (details) details.open = false;
+    }
+  }
+
+  public focusAndReveal(): void {
+    const drawer = this.renderRoot.querySelector<HTMLElement>('.drawer');
+    if (!drawer) return;
+    const rect = drawer.getBoundingClientRect();
+    const fullyVisible = rect.top >= 0 && rect.bottom <= window.innerHeight;
+    if (!fullyVisible) {
+      const reducedMotion =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const block: ScrollLogicalPosition =
+        rect.height > window.innerHeight - 40 ? 'start' : 'nearest';
+      drawer.scrollIntoView({
+        behavior: reducedMotion ? 'auto' : 'smooth',
+        block,
+      });
+    }
+    drawer.focus({ preventScroll: true });
+  }
+
   private close(): void {
     this.dispatchEvent(new CustomEvent('close-drawer', { bubbles: true, composed: true }));
   }
@@ -228,6 +307,25 @@ export class GfFixDrawer extends LitElement {
     return 'Check';
   }
 
+  private renderMatchedHtml(f: Finding) {
+    if (!f.matchedHtml && !f.selector) return null;
+    const locParts: string[] = [];
+    if (f.selector) locParts.push(f.selector);
+    if (f.line !== undefined) locParts.push(`line ${f.line}`);
+    const locText = locParts.join(' · ');
+    return html`
+      <div class="matched-wrap">
+        <div class="matched-label">
+          <span>${f.matchedHtml ? 'Matched HTML' : 'Target element'}</span>
+          ${locText ? html`<span class="selector-hint">${locText}</span>` : null}
+        </div>
+        ${
+          f.matchedHtml ? html`<pre class="matched-code"><code>${f.matchedHtml}</code></pre>` : null
+        }
+      </div>
+    `;
+  }
+
   private renderFindingCard(f: Finding) {
     const ownerLabel = this.renderOwnerLabel(f.owner);
     const copyLabel = this.copiedId === f.id ? 'Copied' : 'Copy';
@@ -239,6 +337,7 @@ export class GfFixDrawer extends LitElement {
           <span class="finding-title">${f.title}</span>
         </div>
         <p class="explanation">${f.explanation}</p>
+        ${this.renderMatchedHtml(f)}
         ${
           f.fixSnippet
             ? html`
@@ -278,9 +377,36 @@ export class GfFixDrawer extends LitElement {
     return this.findings.map((f) => this.renderFindingCard(f));
   }
 
+  private renderRawLogs() {
+    const shownHtml = this.findings
+      .map((f) => f.matchedHtml)
+      .filter((s): s is string => Boolean(s))
+      .join('\n');
+    const filtered = this.rawEntries.filter(
+      (entry) => !(entry.source === 'dom-snapshot' && shownHtml && shownHtml.includes(entry.text)),
+    );
+    if (filtered.length === 0) return null;
+    const allDom = filtered.every((e) => e.source === 'dom-snapshot');
+    const summaryLabel = allDom
+      ? `Show DOM snapshot context (${filtered.length})`
+      : `Show raw Chrome log (${filtered.length})`;
+    return html`
+      <details>
+        <summary>${summaryLabel}</summary>
+        ${filtered.map(
+          (entry) => html`
+            <pre class="raw-log">
+[${entry.source}${entry.scope ? ` · ${entry.scope}` : ''}]
+${entry.text}</pre>
+          `,
+        )}
+      </details>
+    `;
+  }
+
   render() {
     return html`
-      <section class="drawer" aria-label="Field and finding details">
+      <section class="drawer" tabindex="-1" aria-label="Field and finding details">
         <div class="header">
           <div>
             <h3 class="title">${this.heading}</h3>
@@ -289,23 +415,7 @@ export class GfFixDrawer extends LitElement {
           <button type="button" class="close-btn" @click=${this.close}>Close</button>
         </div>
 
-        ${this.renderBody()}
-        ${
-          this.rawEntries.length > 0
-            ? html`
-                <details>
-                  <summary>Show raw log entries (${this.rawEntries.length})</summary>
-                  ${this.rawEntries.map(
-                    (entry) => html`
-                      <pre class="raw-log">
-[${entry.source}${entry.scope ? ` · ${entry.scope}` : ''}]
-${entry.text}</pre>
-                    `,
-                  )}
-                </details>
-              `
-            : null
-        }
+        ${this.renderBody()} ${this.renderRawLogs()}
       </section>
     `;
   }

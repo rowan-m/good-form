@@ -1,7 +1,9 @@
 import type { FieldRecord, FormTimeline, SessionModel } from '@good-form/parsers';
 import type {
+  DiagnosisFilterOptions,
   FieldDisplaySummary,
   Finding,
+  FlatFinding,
   FormDiagnosis,
   LifecycleStageKey,
   MarkerDiagnosis,
@@ -241,20 +243,23 @@ export function inferExpectedAutocompleteFromDom(
     .join(' ')
     .toLowerCase();
 
-  // Direct WHATWG token placed in name or id instead of autocomplete (except generic <textarea>)
+  // Direct standard autocomplete token placed in name or id instead of autocomplete
+  // (except generic <textarea> and primary login email fields inside a password form)
+  const isLoginEmailAttr = (attrVal: string): boolean =>
+    attrVal === 'email' && formHasPassword && !/\b(backup|recovery|secondary)\b/.test(combined);
   if (inputType !== 'textarea') {
-    if (CORE_AUTOFILL_TOKENS_FOR_ATTR_CHECK.has(domNameLower)) {
+    if (CORE_AUTOFILL_TOKENS_FOR_ATTR_CHECK.has(domNameLower) && !isLoginEmailAttr(domNameLower)) {
       return {
         token: domNameLower,
         assignedToIdOrName: `name="${field.domName}"`,
-        reason: `attribute name="${field.domName}" matches standard autocomplete token "${domNameLower}"`,
+        reason: `attribute name="${field.domName}" matches standard HTML autocomplete value "${domNameLower}"`,
       };
     }
-    if (CORE_AUTOFILL_TOKENS_FOR_ATTR_CHECK.has(domIdLower)) {
+    if (CORE_AUTOFILL_TOKENS_FOR_ATTR_CHECK.has(domIdLower) && !isLoginEmailAttr(domIdLower)) {
       return {
         token: domIdLower,
         assignedToIdOrName: `id="${field.domId}"`,
-        reason: `attribute id="${field.domId}" matches standard autocomplete token "${domIdLower}"`,
+        reason: `attribute id="${field.domId}" matches standard HTML autocomplete value "${domIdLower}"`,
       };
     }
   }
@@ -399,6 +404,161 @@ const OVERALL_TO_RECOMMENDED_TOKEN: Record<string, string> = {
   SINGLE_USERNAME: 'username',
 };
 
+const CHROME_TYPE_LABELS = new Map<string, string>([
+  ['NAME_FULL', 'Full name'],
+  ['NAME_FIRST', 'First name'],
+  ['NAME_LAST', 'Last name'],
+  ['EMAIL_ADDRESS', 'Email address'],
+  ['PHONE_HOME_WHOLE_NUMBER', 'Phone number'],
+  ['PHONE_HOME_CITY_AND_NUMBER', 'Phone number (local)'],
+  ['ADDRESS_HOME_LINE1', 'Street address (line 1)'],
+  ['ADDRESS_HOME_LINE2', 'Address line 2'],
+  ['ADDRESS_HOME_STREET_ADDRESS', 'Street address'],
+  ['ADDRESS_HOME_CITY', 'City'],
+  ['ADDRESS_HOME_STATE', 'State / province'],
+  ['ADDRESS_HOME_ZIP', 'Postal / ZIP code'],
+  ['ADDRESS_HOME_COUNTRY', 'Country'],
+  ['CREDIT_CARD_NAME_FULL', 'Name on card'],
+  ['CREDIT_CARD_NUMBER', 'Card number'],
+  ['CREDIT_CARD_EXP_DATE_2_DIGIT_YEAR', 'Card expiry'],
+  ['CREDIT_CARD_EXP_DATE_4_DIGIT_YEAR', 'Card expiry'],
+  ['CREDIT_CARD_EXP_MONTH', 'Expiry month'],
+  ['CREDIT_CARD_EXP_2_DIGIT_YEAR', 'Expiry year'],
+  ['CREDIT_CARD_EXP_4_DIGIT_YEAR', 'Expiry year'],
+  ['CREDIT_CARD_VERIFICATION_CODE', 'Card security code (CVC)'],
+  ['CREDIT_CARD_STANDALONE_VERIFICATION_CODE', 'Card security code (CVC)'],
+  ['ONE_TIME_CODE', 'One-time code'],
+  ['USERNAME', 'Username'],
+  ['SINGLE_USERNAME', 'Username'],
+  ['PASSWORD', 'Password'],
+  ['ACCOUNT_CREATION_PASSWORD', 'New password'],
+  ['NEW_PASSWORD', 'New password'],
+  ['CONFIRMATION_PASSWORD', 'Confirm password'],
+  ['COMPANY_NAME', 'Company name'],
+]);
+
+function formatChromeType(rawType: string): string {
+  const mapped = CHROME_TYPE_LABELS.get(rawType);
+  if (mapped) return mapped;
+  const words = rawType
+    .toLowerCase()
+    .replace(/^(address_home|phone_home|credit_card)_/, '')
+    .split('_')
+    .filter(Boolean);
+  if (words.length === 0) return rawType;
+  return words[0]!.charAt(0).toUpperCase() + words[0]!.slice(1) + ' ' + words.slice(1).join(' ');
+}
+
+function describeValueShape(shape: string): string {
+  if (!shape) return 'empty';
+  if (/^0+$/.test(shape)) {
+    return `${shape.length} digit${shape.length === 1 ? '' : 's'} (values scrubbed for privacy)`;
+  }
+  return `${shape.length} character${shape.length === 1 ? '' : 's'} (pattern "${shape}", values scrubbed for privacy)`;
+}
+
+function humanizeFieldLabel(raw: string): string {
+  const cleaned = raw.replace(/[_-]+/g, ' ').trim();
+  if (!cleaned) return 'Field label';
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+}
+
+function safeTargetId(field: FieldRecord, fallback: string): string {
+  const hasDupId = Boolean(field.duplicateIdCount && field.duplicateIdCount > 1);
+  if (field.domId && !hasDupId && !isUnstableGeneratedId(field.domId)) {
+    return field.domId;
+  }
+  if (field.domName && !isUnstableGeneratedId(field.domName)) {
+    return field.domName;
+  }
+  return fallback;
+}
+
+function describeUnidentifiedControl(field: FieldRecord): string {
+  if (field.tag === 'select') return '<select>';
+  if (field.tag === 'textarea') return '<textarea>';
+  return `<input type="${field.inputType || 'text'}">`;
+}
+
+interface ControlSnippetOptions {
+  id?: string;
+  name?: string;
+  autocomplete?: string;
+  replaceAutocomplete?: boolean;
+  includeId?: boolean;
+  labelText?: string;
+  keepGeneratedId?: boolean;
+}
+
+function hasPasswordAutocompleteToken(field: FieldRecord): boolean {
+  if (!field.autocompleteAttr) return false;
+  const token = validateAutocompleteValue(field.autocompleteAttr).fieldToken;
+  return token === 'current-password' || token === 'new-password';
+}
+
+function resolveExistingValidAutocomplete(field: FieldRecord): string | undefined {
+  if (!field.autocompleteAttr) return undefined;
+  const check = validateAutocompleteValue(field.autocompleteAttr);
+  return check.status === 'valid' ? check.normalized : undefined;
+}
+
+const SOURCE_AUTOFILL = 'autofill-internals';
+const SOURCE_PM = 'password-manager-internals';
+const SOURCE_DOM = 'dom-snapshot';
+const NEEDS_CHROME_LOG = 'Needs Chrome log';
+
+function resolveSnippetId(
+  field: FieldRecord,
+  opts: ControlSnippetOptions,
+  resolvedName: string | undefined,
+  shouldRepairUnstableWithLabel: boolean,
+): string | undefined {
+  if (opts.id) return opts.id;
+  const hasDupId = Boolean(field.duplicateIdCount && field.duplicateIdCount > 1);
+  const hasUnstableId = Boolean(field.domId && isUnstableGeneratedId(field.domId));
+  if (opts.keepGeneratedId && field.domId && !hasDupId) return field.domId;
+  if (field.domId && !hasDupId && !hasUnstableId) return field.domId;
+  if (opts.includeId || opts.labelText || shouldRepairUnstableWithLabel) {
+    return safeTargetId(field, resolvedName ?? suggestFieldName(field));
+  }
+  return undefined;
+}
+
+function buildControlSnippet(field: FieldRecord, opts: ControlSnippetOptions = {}): string {
+  const tag = field.tag ?? 'input';
+  const hasUnstableId = Boolean(field.domId && isUnstableGeneratedId(field.domId));
+  const shouldRepairUnstableWithLabel =
+    hasUnstableId && !opts.keepGeneratedId && Boolean(field.linkedLabelTexts?.length);
+
+  const resolvedName =
+    opts.name ??
+    (field.domName && !isUnstableGeneratedId(field.domName) ? field.domName : undefined);
+  const resolvedId = resolveSnippetId(field, opts, resolvedName, shouldRepairUnstableWithLabel);
+
+  const existingValidAc = opts.replaceAutocomplete
+    ? undefined
+    : resolveExistingValidAutocomplete(field);
+  const resolvedAc = existingValidAc ?? opts.autocomplete;
+
+  const attrs: string[] = [];
+  if (resolvedId) attrs.push(`id="${resolvedId}"`);
+  if (resolvedName) attrs.push(`name="${resolvedName}"`);
+  if (tag === 'input' && field.inputType) attrs.push(`type="${field.inputType}"`);
+  if (resolvedAc) attrs.push(`autocomplete="${resolvedAc}"`);
+  if (field.required) attrs.push('required');
+
+  let controlHtml = `<input ${attrs.join(' ')}>`;
+  if (tag === 'select') controlHtml = `<select ${attrs.join(' ')}>...</select>`;
+  else if (tag === 'textarea') controlHtml = `<textarea ${attrs.join(' ')}></textarea>`;
+
+  const labelToEmit =
+    opts.labelText ?? (shouldRepairUnstableWithLabel ? field.linkedLabelTexts?.[0] : undefined);
+  if (labelToEmit && resolvedId) {
+    return `<label for="${resolvedId}">${labelToEmit}</label>\n${controlHtml}`;
+  }
+  return controlHtml;
+}
+
 export interface AutocompleteValidation {
   status: 'valid' | 'off' | 'on' | 'garbage' | 'invalid';
   normalized: string;
@@ -535,11 +695,17 @@ function describeSkipReason(
     (field.overallType?.startsWith('ADDRESS_') || field.htmlType?.includes('POSTAL_CODE'));
 
   if (isAddressInCardFill) {
+    const hasBillingPostalAc =
+      field.autocompleteAttr?.toLowerCase().includes('postal-code') ||
+      field.htmlType === 'HTML_TYPE_POSTAL_CODE';
+    const attrNote = hasBillingPostalAc
+      ? ' Your HTML autocomplete attribute is already valid; moving billing address fields into a separate address step or form lets users autofill them with their saved address.'
+      : '';
     return {
       owner: 'browser',
-      severity: 'warning',
-      explanation: `Chrome skipped "${fieldDisplayLabel(field)}" during a Credit Card fill (${skipReason}). Chrome separates payment card fills from address fills, so billing ZIP or country inputs placed inside a card form stay blank until the user fills them manually.`,
-      fixSnippet: `<!-- Keep billing address fields in an address section (or separate step) rather than inside a card-only widget -->\n<input name="${field.name || 'postalCode'}" autocomplete="billing postal-code">`,
+      severity: 'info',
+      explanation: `Chrome skipped "${fieldDisplayLabel(field)}" during a payment card fill (${skipReason}). This is expected Chrome behaviour: Chrome keeps payment card autofill separate from address autofill, so billing ZIP or country fields inside a card form stay blank until filled separately.${attrNote}`,
+      fixSnippet: `<!-- Optional layout improvement: place billing address fields in a dedicated billing address form or step -->\n<fieldset>\n  <legend>Billing address</legend>\n  <label for="billing-zip">${field.label || 'Billing postal code'}</label>\n  <input id="billing-zip" name="${field.name || 'postalCode'}" autocomplete="billing postal-code">\n</fieldset>`,
       doc: DOCS.payment,
     };
   }
@@ -562,8 +728,8 @@ function describeSkipReason(
     return {
       owner: 'site',
       severity: 'warning',
-      explanation: `Chrome skipped "${fieldDisplayLabel(field)}" because it was assigned to a different autofill section ("${field.section ?? 'other'}") than the field that triggered the fill.`,
-      fixSnippet: `<!-- Ensure fields meant to fill together share the same section prefix (or omit conflicting shipping/billing tokens) -->\n<input name="${field.name || 'field'}" autocomplete="shipping ${OVERALL_TO_RECOMMENDED_TOKEN[field.overallType ?? ''] ?? 'postal-code'}">`,
+      explanation: `Chrome skipped "${fieldDisplayLabel(field)}" because it was placed in a different autofill section ("${field.section ?? 'other'}") than the field that triggered the fill.`,
+      fixSnippet: `<!-- Use matching section prefixes (e.g. shipping vs billing) for fields meant to fill together -->\n<input name="${field.name || 'field'}" autocomplete="shipping ${OVERALL_TO_RECOMMENDED_TOKEN[field.overallType ?? ''] ?? 'postal-code'}">`,
       doc: DOCS.autofill,
     };
   }
@@ -605,53 +771,74 @@ function describeSkipReason(
   };
 }
 
-function diagnoseForm(form: FormTimeline): FormDiagnosis {
+function diagnoseForm(form: FormTimeline, formIndexInMarker = 0): FormDiagnosis {
   const findings: Finding[] = [];
   let seq = 0;
+  const fieldByKey = new Map(form.fields.map((f) => [f.key, f]));
   const push = (f: Omit<Finding, 'id' | 'formId'>): void => {
+    const matchedField = f.fieldKey ? fieldByKey.get(f.fieldKey) : undefined;
     findings.push({
       id: `${form.id}-d${++seq}`,
       formId: form.id,
+      sourceFile: form.sourceFile,
+      pageUrl: form.pageUrl,
+      selector: f.selector ?? matchedField?.selector,
+      line: f.line ?? matchedField?.line,
       ...f,
     });
   };
 
   const formHasAnyVisibleField = form.fields.some((f) => f.isVisible === true);
-  const isPasswordOnlyPmForm =
-    form.sources.includes('password-manager-internals') &&
-    form.fields.length > 0 &&
-    form.fields.every((f) => f.inputType === 'password' || f.pmRole !== undefined);
+  const formHasPassword = form.fields.some(
+    (f) =>
+      f.inputType === 'password' ||
+      PASSWORD_OVERALL_TYPES.has(f.overallType ?? '') ||
+      hasPasswordAutocompleteToken(f),
+  );
+  const formHasAuthHint =
+    formHasPassword ||
+    form.fields.some(
+      (f) =>
+        f.autocompleteAttr &&
+        validateAutocompleteValue(f.autocompleteAttr).fieldToken === 'username',
+    );
+  const nonPasswordFieldCount = form.fields.filter(
+    (f) => f.inputType !== 'password' && !hasPasswordAutocompleteToken(f),
+  ).length;
+  const isPasswordOnlyOrSignInForm =
+    Boolean(form.pmParsingOutput) ||
+    (formHasPassword && nonPasswordFieldCount <= 3) ||
+    (form.sources.includes(SOURCE_PM) &&
+      form.fields.length > 0 &&
+      form.fields.every((f) => f.inputType === 'password' || f.pmRole !== undefined));
 
   // Rule 1: aborted-form-parsing
   for (const abort of form.abortReasons) {
     const isLowFields = abort.message === 'LocalHeuristicDidNotFindEnoughFillableFields';
-    // Address/Payments heuristics ignore password fields, so password-only forms always emit this.
-    if (isLowFields && isPasswordOnlyPmForm) continue;
+    // Address/Payments guesswork ignores password fields, so sign-in forms always emit this.
+    if (isLowFields && isPasswordOnlyOrSignInForm) continue;
     push({
       ruleId: 'aborted-form-parsing',
       stage: 'parsed',
       severity: isLowFields ? 'warning' : 'error',
       owner: 'site',
       title: isLowFields
-        ? 'Too few recognisable fields for heuristic autofill'
-        : `Chrome aborted parsing this form (${abort.message})`,
+        ? 'Too few recognisable fields for built-in autofill guesswork'
+        : `Chrome stopped parsing this form (${abort.message})`,
       explanation: isLowFields
-        ? 'Chrome did not find enough recognisable autofillable fields to classify the form via heuristics, so it produced no heuristic types.'
+        ? "Chrome's built-in guesswork needs at least three recognisable address or payment fields when no explicit autocomplete values are set, so it skipped classifying this form."
         : `Chrome stopped before classifying this form: ${abort.detail}.`,
-      fixSnippet: `<!-- Wrap inputs in a <form> with explicit autocomplete tokens so Chrome does not depend on field-count heuristics -->\n<form action="/checkout" method="post">\n  <input name="email" type="email" autocomplete="email">\n</form>`,
+      fixSnippet: `<!-- Wrap inputs in a <form> with explicit autocomplete values so Chrome does not have to guess -->\n<form action="/checkout" method="post">\n  <input name="email" type="email" autocomplete="email">\n</form>`,
       docUrl: DOCS.autofill.url,
       docLabel: DOCS.autofill.label,
       rawLogIds: [abort.rawLogId],
     });
   }
 
-  const formHasPassword = form.fields.some(
-    (f) => f.inputType === 'password' || PASSWORD_OVERALL_TYPES.has(f.overallType ?? ''),
-  );
   const domOnlyForm =
-    form.sources.includes('dom-snapshot') &&
-    !form.sources.includes('autofill-internals') &&
-    !form.sources.includes('password-manager-internals');
+    form.sources.includes(SOURCE_DOM) &&
+    !form.sources.includes(SOURCE_AUTOFILL) &&
+    !form.sources.includes(SOURCE_PM);
 
   // Rule 2: unowned-synthetic-form
   const fillableVisibleFields = form.fields.filter(
@@ -659,7 +846,7 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
       !isEffectivelyHidden(f, formHasAnyVisibleField) &&
       !NOISE_FIELD_NAMES.has(f.name) &&
       (isClassifiedFillableType(f.overallType) ||
-        (!f.overallType && Boolean(inferExpectedAutocompleteFromDom(f, form, formHasPassword)))),
+        (!f.overallType && Boolean(inferExpectedAutocompleteFromDom(f, form, formHasAuthHint)))),
   );
   if (form.isSyntheticUnowned && (fillableVisibleFields.length > 0 || form.fillEvents.length > 0)) {
     push({
@@ -667,8 +854,8 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
       stage: 'parsed',
       severity: 'warning',
       owner: 'site',
-      title: 'Inputs are outside a <form> element (merged into a synthetic page form)',
-      explanation: `These ${fillableVisibleFields.length || form.fields.length} controls have no enclosing <form> tag. Chrome merges every unowned input on the page into one synthetic form (renderer id 0) and drops submit button text hints, increasing cross-section overfills and classification mistakes.`,
+      title: 'Inputs are outside a <form> element',
+      explanation: `These ${fillableVisibleFields.length || form.fields.length} controls have no enclosing <form> tag. Chrome groups every input outside a <form> into one fallback form and loses submit-button context, increasing cross-section overfills and classification mistakes.`,
       fixSnippet: `<!-- Wrap each logical flow (sign-in, shipping, payment) in its own <form> -->\n<form action="/submit" method="post">\n  <!-- inputs for this flow -->\n  <button type="submit">Continue</button>\n</form>`,
       docUrl: DOCS.autofill.url,
       docLabel: DOCS.autofill.label,
@@ -686,7 +873,7 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
     : form.fields.some(
         (f) =>
           isClassifiedFillableType(f.overallType) ||
-          Boolean(inferExpectedAutocompleteFromDom(f, form, formHasPassword)),
+          Boolean(inferExpectedAutocompleteFromDom(f, form, formHasAuthHint)),
       ) ||
       form.fillEvents.length > 0 ||
       form.submissionEvents.length > 0 ||
@@ -706,8 +893,8 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
       owner: 'site',
       title: 'autocomplete="off" set on the <form> element',
       explanation:
-        'Chrome ignores autocomplete="off" on forms containing login, address, or payment inputs and falls back to heuristics. Remove autocomplete="off" from <form> and set explicit standard tokens on each user-data field.',
-      fixSnippet: `<form action="${form.actionUrl ?? '/submit'}" method="post">\n  <!-- Set explicit autocomplete tokens on each control -->\n</form>`,
+        'Chrome ignores autocomplete="off" on forms containing login, address, or payment inputs and falls back to its built-in guesswork. Remove autocomplete="off" from <form> and set explicit standard HTML autocomplete values on each user-data field.',
+      fixSnippet: `<form action="${form.actionUrl ?? '/submit'}" method="post">\n  <!-- Set explicit standard HTML autocomplete values on each control -->\n</form>`,
       docUrl: DOCS.autocompleteAttr.url,
       docLabel: DOCS.autocompleteAttr.label,
       rawLogIds: form.rawLogIds.slice(0, 2),
@@ -730,6 +917,9 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
             title: `Empty for="" attribute on <label> "${labelTitle}"`,
             explanation:
               'A <label> with an empty for attribute is not associated with any form control. Clicking it will not focus the input and assistive technologies cannot link the label.',
+            selector: lbl.selector,
+            line: lbl.line,
+            matchedHtml: lbl.outerHtmlSnippet,
             fixSnippet: `<label for="field-id">${lbl.text || 'Field label'}</label>\n<input id="field-id" name="field-id">`,
             docUrl: DOCS.labels.url,
             docLabel: DOCS.labels.label,
@@ -742,6 +932,24 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
           if (matchingByName) {
             fieldsWithAdjacentUnlinkedLabel.add(matchingByName.key);
           }
+          const matchedDomHint =
+            matchingByName && !matchingByName.overallType
+              ? inferExpectedAutocompleteFromDom(matchingByName, form, formHasAuthHint)
+              : null;
+          const wrongAcFix =
+            matchingByName?.autocompleteAttr &&
+            WRONG_AUTOCOMPLETE_SUGGESTIONS[
+              validateAutocompleteValue(matchingByName.autocompleteAttr).normalized
+            ];
+          const recommendedForMatched =
+            wrongAcFix ??
+            (matchingByName
+              ? (OVERALL_TO_RECOMMENDED_TOKEN[matchingByName.overallType ?? ''] ??
+                matchedDomHint?.token)
+              : undefined);
+          const matchedSnippet = [lbl.outerHtmlSnippet, matchingByName?.outerHtmlSnippet]
+            .filter(Boolean)
+            .join('\n');
           push({
             ruleId: 'unlinked-label',
             stage: 'parsed',
@@ -749,13 +957,23 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
             owner: 'site',
             fieldKey: matchingByName?.key,
             fieldLabel: matchingByName ? fieldDisplayLabel(matchingByName) : undefined,
+            selector: lbl.selector ?? matchingByName?.selector,
+            line: lbl.line ?? matchingByName?.line,
             title: lbl.matchesNameInsteadOfId
               ? `<label for="${trimmedFor}"> matches a name attribute instead of an id`
               : `<label for="${trimmedFor}"> points to a missing id "${trimmedFor}"`,
             explanation: lbl.matchesNameInsteadOfId
               ? `The label "${labelTitle}" uses for="${trimmedFor}", which matches a control's name attribute rather than an id. The for attribute only targets an element's id, so the label is unlinked.`
               : `No element with id="${trimmedFor}" exists in the document, leaving the label "${labelTitle}" unlinked.`,
-            fixSnippet: `<label for="${trimmedFor}">${lbl.text || trimmedFor}</label>\n<input id="${trimmedFor}" name="${matchingByName?.domName || trimmedFor}">`,
+            matchedHtml: matchedSnippet || undefined,
+            fixSnippet: matchingByName
+              ? buildControlSnippet(matchingByName, {
+                  id: trimmedFor,
+                  name: matchingByName.domName || trimmedFor,
+                  autocomplete: recommendedForMatched,
+                  labelText: lbl.text || trimmedFor,
+                })
+              : `<label for="${trimmedFor}">${lbl.text || trimmedFor}</label>\n<input id="${trimmedFor}" name="${trimmedFor}">`,
             docUrl: DOCS.labels.url,
             docLabel: DOCS.labels.label,
             rawLogIds: matchingByName?.rawLogIds.slice(0, 2) ?? form.rawLogIds.slice(0, 2),
@@ -768,6 +986,9 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
             owner: 'site',
             title: `<label for="${trimmedFor}"> targets a non-labelable element`,
             explanation: `The element with id="${trimmedFor}" is not a labelable HTML control (such as <input>, <select>, or <textarea>), so "${labelTitle}" does not label a form field.`,
+            selector: lbl.selector,
+            line: lbl.line,
+            matchedHtml: lbl.outerHtmlSnippet,
             fixSnippet: `<!-- Point for="" to the actual <input>, <select>, or <textarea> id, or use a heading/<p> with aria-labelledby for non-input widgets -->`,
             docUrl: DOCS.labels.url,
             docLabel: DOCS.labels.label,
@@ -784,6 +1005,9 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
             title: `<label> "${labelTitle}" is used as a heading over custom buttons or controls`,
             explanation:
               '<label> can only label a single native form control (<input>, <select>, <textarea>). Using <label> as a group title over <button> toggles triggers browser form issues and cannot be fixed by adding a for attribute.',
+            selector: lbl.selector,
+            line: lbl.line,
+            matchedHtml: lbl.outerHtmlSnippet,
             fixSnippet: `<!-- Use <fieldset><legend> with native radio inputs, or a <p>/heading with aria-labelledby on a role="group"/"radiogroup" -->\n<fieldset>\n  <legend>${lbl.text || 'Choose an option'}</legend>\n  <!-- native <input type="radio"> options -->\n</fieldset>`,
             docUrl: DOCS.labels.url,
             docLabel: DOCS.labels.label,
@@ -796,13 +1020,20 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
           if (matchedField) {
             fieldsWithAdjacentUnlinkedLabel.add(matchedField.key);
             const domHint = !matchedField.overallType
-              ? inferExpectedAutocompleteFromDom(matchedField, form, formHasPassword)
+              ? inferExpectedAutocompleteFromDom(matchedField, form, formHasAuthHint)
               : null;
             const suggested = suggestFieldName(matchedField, domHint?.token);
-            const targetId = matchedField.domId || suggested;
+            const targetId = safeTargetId(matchedField, suggested);
             const recommendedAc =
               OVERALL_TO_RECOMMENDED_TOKEN[matchedField.overallType ?? ''] ?? domHint?.token;
-            const acSnippet = recommendedAc ? ` autocomplete="${recommendedAc}"` : '';
+            const fieldIdentifier = matchedField.domName || matchedField.domId || matchedField.name;
+            const fieldTitleTarget =
+              fieldIdentifier && fieldIdentifier.toLowerCase() !== labelTitle.toLowerCase()
+                ? `"${fieldDisplayLabel(matchedField)}"`
+                : `the adjacent ${describeUnidentifiedControl(matchedField)}`;
+            const matchedSnippet = [lbl.outerHtmlSnippet, matchedField.outerHtmlSnippet]
+              .filter(Boolean)
+              .join('\n');
             push({
               ruleId: 'unlinked-label',
               stage: 'parsed',
@@ -810,10 +1041,18 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
               owner: 'site',
               fieldKey: matchedField.key,
               fieldLabel: fieldDisplayLabel(matchedField),
-              title: `<label> "${labelTitle}" is not linked to "${fieldDisplayLabel(matchedField)}"`,
+              selector: lbl.selector ?? matchedField.selector,
+              line: lbl.line ?? matchedField.line,
+              title: `<label> "${labelTitle}" is not linked to ${fieldTitleTarget}`,
               explanation:
                 'This <label> has neither a matching for attribute nor a nested control. Clicking the label will not focus the input, assistive technologies cannot reliably announce it, and Chrome Autofill must guess the label by proximity.',
-              fixSnippet: `<label for="${targetId}">${lbl.text || suggested}</label>\n<input id="${targetId}" name="${matchedField.domName || suggested}"${acSnippet}>`,
+              matchedHtml: matchedSnippet || undefined,
+              fixSnippet: buildControlSnippet(matchedField, {
+                id: targetId,
+                name: matchedField.domName || suggested,
+                autocomplete: recommendedAc,
+                labelText: lbl.text || humanizeFieldLabel(suggested),
+              }),
               docUrl: DOCS.labels.url,
               docLabel: DOCS.labels.label,
               rawLogIds: matchedField.rawLogIds.slice(0, 2),
@@ -828,6 +1067,9 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
             title: `<label> "${labelTitle}" has neither a for attribute nor a nested control`,
             explanation:
               'An unassociated <label> does not label any form control. Add a matching for/id pair, wrap the control inside <label>, or replace <label> with a heading or <legend> if it titles a group.',
+            selector: lbl.selector,
+            line: lbl.line,
+            matchedHtml: lbl.outerHtmlSnippet,
             fixSnippet: `<label for="field-id">${lbl.text || 'Label'}</label>\n<input id="field-id" name="field-id">`,
             docUrl: DOCS.labels.url,
             docLabel: DOCS.labels.label,
@@ -848,6 +1090,26 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
       !reportedDupIds.has(field.domId)
     ) {
       reportedDupIds.add(field.domId);
+      const dupGroup = form.fields.filter((f) => f.domId === field.domId);
+      const usedIds = new Set<string>();
+      const uniqueSnippets = dupGroup.slice(0, 4).map((df, idx) => {
+        const base =
+          df.domName && !isUnstableGeneratedId(df.domName)
+            ? df.domName
+            : `${field.domId}-${idx + 1}`;
+        const uniqueId = usedIds.has(base) ? `${base}-${idx + 1}` : base;
+        usedIds.add(uniqueId);
+        const labelText = df.linkedLabelTexts?.[0] || humanizeFieldLabel(df.domName || uniqueId);
+        return buildControlSnippet(df, {
+          id: uniqueId,
+          name: df.domName || uniqueId,
+          labelText,
+        });
+      });
+      const matchedHtml = dupGroup
+        .map((df) => df.outerHtmlSnippet)
+        .filter(Boolean)
+        .join('\n');
       push({
         ruleId: 'duplicate-field-id',
         stage: 'parsed',
@@ -857,11 +1119,12 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
         fieldLabel: fieldDisplayLabel(field),
         title: `Duplicate id="${field.domId}" appears ${field.duplicateIdCount} times in the document`,
         explanation:
-          'HTML id attributes must be unique across the page. Duplicate IDs break <label for="..."> targeting, ARIA references, and browser field disambiguation.',
-        fixSnippet: `<!-- Ensure every control has a unique id while keeping a stable semantic name -->\n<input id="${field.domId}-1" name="${field.domName || field.domId}">`,
+          'HTML id attributes must be unique across the page. Duplicate IDs break <label for="..."> targeting, ARIA references, and browser field matching.',
+        matchedHtml: matchedHtml || undefined,
+        fixSnippet: `<!-- Give every control a unique id matching its <label for="..."> -->\n${uniqueSnippets.join('\n')}`,
         docUrl: DOCS.fields.url,
         docLabel: DOCS.fields.label,
-        rawLogIds: field.rawLogIds.slice(0, 2),
+        rawLogIds: dupGroup.flatMap((df) => df.rawLogIds.slice(0, 1)).slice(0, 4),
       });
     }
   }
@@ -873,11 +1136,10 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
     );
     for (const field of visibleActionableFields) {
       const domHint = !field.overallType
-        ? inferExpectedAutocompleteFromDom(field, form, formHasPassword)
+        ? inferExpectedAutocompleteFromDom(field, form, formHasAuthHint)
         : null;
       const suggested = suggestFieldName(field, domHint?.token);
       const recommendedAc = OVERALL_TO_RECOMMENDED_TOKEN[field.overallType ?? ''] ?? domHint?.token;
-      const acSnippet = recommendedAc ? ` autocomplete="${recommendedAc}"` : '';
 
       if (field.hasDomId !== undefined && field.hasDomName !== undefined) {
         if (!field.hasDomId && !field.hasDomName) {
@@ -890,14 +1152,39 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
             fieldLabel: fieldDisplayLabel(field),
             title: `Missing both id and name attributes on "${fieldDisplayLabel(field)}"`,
             explanation:
-              'Neither a name nor an id attribute is set on this control. Without stable identifiers, Chrome field signatures collapse across similar controls, labels cannot use for/id, and native FormData omits the field.',
-            fixSnippet: `<label for="${suggested}">${field.label || suggested}</label>\n<input id="${suggested}" name="${suggested}"${acSnippet}>`,
+              'Neither a name nor an id attribute is set on this control. Without stable identifiers, Chrome cannot reliably distinguish similar fields across visits, labels cannot use for/id, and standard form submission (FormData) omits the field.',
+            matchedHtml: field.outerHtmlSnippet,
+            fixSnippet: buildControlSnippet(field, {
+              id: suggested,
+              name: suggested,
+              autocomplete: recommendedAc,
+              labelText: field.label || humanizeFieldLabel(suggested),
+            }),
             docUrl: DOCS.fields.url,
             docLabel: DOCS.fields.label,
             rawLogIds: field.rawLogIds.slice(0, 2),
           });
         } else if (field.hasDomId && !field.hasDomName) {
           if (isUnstableGeneratedId(field.domId ?? '')) {
+            const linkedLabel = field.linkedLabelTexts?.[0] || field.label;
+            const unstableSnippet = linkedLabel
+              ? `<!-- Replace both for and id with a stable identifier (or keep the generated id for <label for> and add a stable name) -->\n${buildControlSnippet(
+                  field,
+                  {
+                    id: suggested,
+                    name: suggested,
+                    autocomplete: recommendedAc,
+                    labelText: linkedLabel,
+                  },
+                )}`
+              : `<!-- Keep a generated id for <label for> if needed, but always add a stable semantic name -->\n${buildControlSnippet(
+                  field,
+                  {
+                    name: suggested,
+                    autocomplete: recommendedAc,
+                    keepGeneratedId: true,
+                  },
+                )}`;
             push({
               ruleId: 'unstable-field-identifier',
               stage: 'parsed',
@@ -907,8 +1194,9 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
               fieldLabel: fieldDisplayLabel(field),
               title: `Unstable generated id "${field.domId}" without a stable name on "${fieldDisplayLabel(field)}"`,
               explanation:
-                'This control relies on a runtime-generated id (such as React useId() or a UUID) and omits a name attribute. Changing identifiers across builds or renders breaks server-side field signatures and crowdsourced predictions.',
-              fixSnippet: `<!-- Keep a generated id for <label for> if needed, but always add a stable semantic name -->\n<input id="${field.domId}" name="${suggested}"${acSnippet}>`,
+                'This control relies on a runtime-generated id (such as React useId() or a UUID) and omits a name attribute. Chrome identifies fields across visits by their name and type, so changing identifiers across renders breaks autofill matching.',
+              matchedHtml: field.outerHtmlSnippet,
+              fixSnippet: unstableSnippet,
               docUrl: DOCS.autofill.url,
               docLabel: DOCS.autofill.label,
               rawLogIds: field.rawLogIds.slice(0, 2),
@@ -922,9 +1210,15 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
               fieldKey: field.key,
               fieldLabel: fieldDisplayLabel(field),
               title: `Missing name attribute on "${fieldDisplayLabel(field)}" (only id="${field.domId}" is set)`,
-              explanation:
-                'Chrome copied the id attribute into its internal field name because the HTML name attribute is missing. Omitting name excludes the control from standard form submission and FormData, and ties Autofill field signatures to the element id (which breaks if id is later changed to a generated value like React useId()).',
-              fixSnippet: `<input id="${field.domId}" name="${suggested}"${acSnippet}>`,
+              explanation: domOnlyForm
+                ? `This control has id="${field.domId}" but no name attribute. Without a name attribute, the field is excluded from standard form submission (FormData) and browsers have to fall back to the element id to recognise it across visits (which breaks if the id is ever changed or auto-generated).`
+                : `This control has id="${field.domId}" but no HTML name attribute, so Chrome fell back to using the id as the field name. Without a name attribute, the field is excluded from standard form submission (FormData) and breaks autofill matching if the id is later changed to a generated value.`,
+              matchedHtml: field.outerHtmlSnippet,
+              fixSnippet: buildControlSnippet(field, {
+                id: safeTargetId(field, suggested),
+                name: suggested,
+                autocomplete: recommendedAc,
+              }),
               docUrl: DOCS.fields.url,
               docLabel: DOCS.fields.label,
               rawLogIds: field.rawLogIds.slice(0, 2),
@@ -940,8 +1234,14 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
             fieldLabel: fieldDisplayLabel(field),
             title: `Unstable generated name "${field.domName}" on "${fieldDisplayLabel(field)}"`,
             explanation:
-              'A runtime-generated value (such as React useId() or a UUID) is used as the name attribute. Changing names across renders or builds breaks server-side field signatures and crowdsourced predictions.',
-            fixSnippet: `<input id="${field.domId || suggested}" name="${suggested}"${acSnippet}>`,
+              'A runtime-generated value (such as React useId() or a UUID) is used as the name attribute. Chrome identifies fields across visits by their name and type, so changing names across renders breaks autofill matching.',
+            matchedHtml: field.outerHtmlSnippet,
+            fixSnippet: buildControlSnippet(field, {
+              id: safeTargetId(field, suggested),
+              name: suggested,
+              autocomplete: recommendedAc,
+              includeId: true,
+            }),
             docUrl: DOCS.autofill.url,
             docLabel: DOCS.autofill.label,
             rawLogIds: field.rawLogIds.slice(0, 2),
@@ -959,8 +1259,13 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
             fieldLabel: fieldDisplayLabel(field),
             title: `Missing both id and name attributes on "${fieldDisplayLabel(field)}"`,
             explanation:
-              'Chrome logged an empty Name for this control, meaning neither a name nor an id attribute is set. Without stable identifiers, field signatures collapse across similar controls and Chrome relies solely on surrounding text heuristics.',
-            fixSnippet: `<label for="${suggested}">${field.label || suggested}</label>\n<input id="${suggested}" name="${suggested}"${acSnippet}>`,
+              'Chrome logged an empty Name for this control, meaning neither a name nor an id attribute is set. Without stable identifiers, Chrome cannot reliably distinguish similar fields across visits and falls back solely to built-in guesswork from surrounding text.',
+            fixSnippet: buildControlSnippet(field, {
+              id: suggested,
+              name: suggested,
+              autocomplete: recommendedAc,
+              labelText: field.label || humanizeFieldLabel(suggested),
+            }),
             docUrl: DOCS.autofill.url,
             docLabel: DOCS.autofill.label,
             rawLogIds: field.rawLogIds.slice(0, 2),
@@ -975,8 +1280,15 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
             fieldLabel: fieldDisplayLabel(field),
             title: `Unstable generated identifier "${trimmedName}" on "${fieldDisplayLabel(field)}"`,
             explanation:
-              'Chrome fell back to a runtime-generated id (such as React useId() or a UUID) because no stable name attribute was set. Changing identifiers across builds or renders breaks server-side field signatures and crowdsourced predictions.',
-            fixSnippet: `<!-- Keep a generated id for <label for> if needed, but always add a stable semantic name -->\n<input id="${trimmedName}" name="${suggested}"${acSnippet}>`,
+              'Chrome fell back to a runtime-generated id (such as React useId() or a UUID) because no stable name attribute was set. Chrome identifies fields across visits by their name and type, so changing identifiers across renders breaks autofill matching.',
+            fixSnippet: `<!-- Keep a generated id for <label for> if needed, but always add a stable semantic name -->\n${buildControlSnippet(
+              field,
+              {
+                id: trimmedName,
+                name: suggested,
+                autocomplete: recommendedAc,
+              },
+            )}`,
             docUrl: DOCS.autofill.url,
             docLabel: DOCS.autofill.label,
             rawLogIds: field.rawLogIds.slice(0, 2),
@@ -986,6 +1298,7 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
 
       // Rule 2e: unlabelled-field (requires DOM label inspection)
       if (field.linkedLabelTexts !== undefined) {
+        const targetId = safeTargetId(field, suggested);
         if (field.brokenAriaLabelledByIds && field.brokenAriaLabelledByIds.length > 0) {
           push({
             ruleId: 'unlabelled-field',
@@ -997,7 +1310,13 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
             title: `aria-labelledby on "${fieldDisplayLabel(field)}" references missing id(s): ${field.brokenAriaLabelledByIds.join(', ')}`,
             explanation:
               'The aria-labelledby attribute points to an element ID that does not exist in the document, leaving assistive technologies and browsers without a valid accessible name.',
-            fixSnippet: `<label for="${field.domId || suggested}">${field.label || field.placeholder || suggested}</label>\n<input id="${field.domId || suggested}" name="${field.domName || suggested}"${acSnippet}>`,
+            matchedHtml: field.outerHtmlSnippet,
+            fixSnippet: buildControlSnippet(field, {
+              id: targetId,
+              name: field.domName || suggested,
+              autocomplete: recommendedAc,
+              labelText: field.label || field.placeholder || humanizeFieldLabel(suggested),
+            }),
             docUrl: DOCS.labels.url,
             docLabel: DOCS.labels.label,
             rawLogIds: field.rawLogIds.slice(0, 2),
@@ -1007,7 +1326,11 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
           !fieldsWithAdjacentUnlinkedLabel.has(field.key)
         ) {
           if (!field.ariaLabel && !field.ariaLabelledBy) {
-            const labelSuggestion = field.placeholder || suggested;
+            const labelSuggestion = field.placeholder || humanizeFieldLabel(suggested);
+            const dupIdNote =
+              field.duplicateIdCount && field.duplicateIdCount > 1
+                ? ` (Because id="${field.domId}" is duplicated elsewhere on the page, give this control a unique id like "${targetId}".)`
+                : '';
             push({
               ruleId: 'unlabelled-field',
               stage: 'parsed',
@@ -1017,9 +1340,15 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
               fieldLabel: fieldDisplayLabel(field),
               title: `No associated <label> or accessible name on "${fieldDisplayLabel(field)}"`,
               explanation: field.placeholder
-                ? `This control relies on placeholder="${field.placeholder}" instead of a <label>. Placeholders disappear when typing, fail accessibility checks, and provide a weaker signal to Autofill than a real <label>.`
-                : 'This control has no associated <label>, aria-label, or aria-labelledby. Add a visible <label for="..."> element matching the input id.',
-              fixSnippet: `<label for="${field.domId || suggested}">${labelSuggestion}</label>\n<input id="${field.domId || suggested}" name="${field.domName || suggested}"${acSnippet}>`,
+                ? `This control relies on placeholder="${field.placeholder}" instead of a <label>. Placeholders disappear when typing, fail accessibility checks, and provide a weaker signal to Autofill than a real <label>.${dupIdNote}`
+                : `This control has no associated <label>, aria-label, or aria-labelledby. Add a visible <label for="..."> element matching a unique input id.${dupIdNote}`,
+              matchedHtml: field.outerHtmlSnippet,
+              fixSnippet: buildControlSnippet(field, {
+                id: targetId,
+                name: field.domName || suggested,
+                autocomplete: recommendedAc,
+                labelText: labelSuggestion,
+              }),
               docUrl: DOCS.labels.url,
               docLabel: DOCS.labels.label,
               rawLogIds: field.rawLogIds.slice(0, 2),
@@ -1033,8 +1362,14 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
               fieldKey: field.key,
               fieldLabel: fieldDisplayLabel(field),
               title: `"${fieldDisplayLabel(field)}" uses aria-label without a visible <label>`,
-              explanation: `This control has aria-label="${field.ariaLabel}" but no associated <label> element. Where layout allows, a visible <label for="..."> improves click-to-focus usability and Autofill label extraction.`,
-              fixSnippet: `<label for="${field.domId || suggested}">${field.ariaLabel}</label>\n<input id="${field.domId || suggested}" name="${field.domName || suggested}"${acSnippet}>`,
+              explanation: `This control has aria-label="${field.ariaLabel}" but no associated <label> element. Where layout allows, a visible <label for="..."> improves click-to-focus usability and Autofill label matching.`,
+              matchedHtml: field.outerHtmlSnippet,
+              fixSnippet: buildControlSnippet(field, {
+                id: targetId,
+                name: field.domName || suggested,
+                autocomplete: recommendedAc,
+                labelText: field.ariaLabel,
+              }),
               docUrl: DOCS.labels.url,
               docLabel: DOCS.labels.label,
               rawLogIds: field.rawLogIds.slice(0, 2),
@@ -1081,7 +1416,7 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
         fieldLabel: group.map((f) => fieldDisplayLabel(f)).join(' / '),
         title: `${group.length} fields share identical Chrome signature ${sig} (${labels})`,
         explanation:
-          'Chrome computes each field signature from its control type and name/id. When multiple controls omit name and id (or reuse the same name), they collide onto one signature, degrading Autofill server predictions and field disambiguation.',
+          'Chrome identifies each field across visits by combining its control type and name or id. When multiple controls omit name and id (or reuse the same name), they collide onto one identifier, reducing autofill accuracy.',
         fixSnippet: `<!-- Give every distinct control a unique, stable semantic name and id -->\n${sampleSnippets}`,
         docUrl: DOCS.autofill.url,
         docLabel: DOCS.autofill.label,
@@ -1091,6 +1426,10 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
     for (const [dupName, group] of byDomName) {
       if (group.length < 2) continue;
       const labels = group.map((f) => `"${fieldDisplayLabel(f)}"`).join(', ');
+      const matchedHtml = group
+        .map((f) => f.outerHtmlSnippet)
+        .filter(Boolean)
+        .join('\n');
       push({
         ruleId: 'duplicate-field-signature',
         stage: 'parsed',
@@ -1100,7 +1439,8 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
         fieldLabel: group.map((f) => fieldDisplayLabel(f)).join(' / '),
         title: `${group.length} fields share duplicate name="${dupName}" (${labels})`,
         explanation:
-          'Multiple distinct non-radio/checkbox controls reuse the same name attribute, causing Chrome field signatures to collide and overwriting values in form submission payloads.',
+          'Multiple distinct non-radio/checkbox controls reuse the same name attribute, causing Chrome to confuse them across visits and overwriting values in form submissions.',
+        matchedHtml: matchedHtml || undefined,
         fixSnippet: group
           .slice(0, 3)
           .map((f, idx) => `<input id="${dupName}-${idx + 1}" name="${dupName}-${idx + 1}">`)
@@ -1119,12 +1459,13 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
     }
 
     const domHint = !field.overallType
-      ? inferExpectedAutocompleteFromDom(field, form, formHasPassword)
+      ? inferExpectedAutocompleteFromDom(field, form, formHasAuthHint)
       : null;
 
     if (field.autocompleteAttrPresent === true && field.autocompleteAttr === '') {
       const recommended =
         OVERALL_TO_RECOMMENDED_TOKEN[field.overallType ?? ''] ?? domHint?.token ?? 'on';
+      const suggested = suggestFieldName(field, domHint?.token);
       push({
         ruleId: 'missing-or-unrecognised-autocomplete',
         stage: 'classified',
@@ -1134,8 +1475,12 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
         fieldLabel: fieldDisplayLabel(field),
         title: `Empty autocomplete="" attribute on "${fieldDisplayLabel(field)}"`,
         explanation:
-          'An empty autocomplete attribute is invalid HTML and triggers a Chrome DevTools issue. Either set a standard WHATWG token or remove the empty attribute.',
-        fixSnippet: `<input name="${suggestFieldName(field, domHint?.token)}" autocomplete="${recommended}">`,
+          'An empty autocomplete attribute is invalid HTML and triggers a Chrome DevTools issue. Either set a standard HTML autocomplete value or remove the empty attribute.',
+        matchedHtml: field.outerHtmlSnippet,
+        fixSnippet: buildControlSnippet(field, {
+          name: suggested,
+          autocomplete: recommended,
+        }),
         docUrl: DOCS.autocompleteAttr.url,
         docLabel: DOCS.autocompleteAttr.label,
         rawLogIds: field.rawLogIds.slice(0, 2),
@@ -1172,16 +1517,16 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
         if (check.status === 'off') {
           title = `autocomplete="off" on "${fieldLabel}"`;
           explanation =
-            'Chrome ignores autocomplete="off" on most sign-in, address, and payment inputs and falls back to heuristics or server predictions. Set an explicit standard token for user data fields.';
+            'Chrome ignores autocomplete="off" on most sign-in, address, and payment inputs and falls back to its built-in guesswork. Set an explicit standard HTML autocomplete value for user data fields.';
         } else if (check.status === 'garbage') {
-          title = `Non-standard suppression value autocomplete="${check.normalized}" on "${fieldLabel}"`;
-          explanation = `Invented tokens like "${check.normalized}" are ignored as unrecognised values and force heuristic fallbacks. Use a standard WHATWG token for user fields.`;
+          title = `Non-standard value autocomplete="${check.normalized}" on "${fieldLabel}"`;
+          explanation = `Invented values like "${check.normalized}" are ignored by browsers and force Chrome to fall back to built-in guesswork. Use a standard HTML autocomplete value for user fields.`;
         } else if (wellIntendedSuggestion) {
           title = `Non-standard autocomplete="${check.normalized}" on "${fieldLabel}" (use "${wellIntendedSuggestion}")`;
-          explanation = `"${check.normalized}" is not a standard WHATWG autocomplete token. Use "${wellIntendedSuggestion}" instead so Chrome recognises the field deterministically.`;
+          explanation = `"${check.normalized}" is not a standard HTML autocomplete value. Use "${wellIntendedSuggestion}" instead so Chrome recognises the field reliably.`;
         } else {
           title = `Invalid autocomplete="${check.normalized}" on "${fieldLabel}"`;
-          explanation = `"${check.normalized}" is not a valid WHATWG autocomplete token (for example, combining two field types like "username email" is invalid). Chrome silently ignores the attribute and guesses via heuristics.`;
+          explanation = `"${check.normalized}" is not a valid standard HTML autocomplete value (for example, combining two field types like "username email" is invalid). Chrome silently ignores the attribute and falls back to guesswork.`;
         }
 
         push({
@@ -1193,7 +1538,12 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
           fieldLabel,
           title,
           explanation,
-          fixSnippet: `<input name="${suggestFieldName(field, recommended)}" type="${field.inputType ?? 'text'}" autocomplete="${recommended}">`,
+          matchedHtml: field.outerHtmlSnippet,
+          fixSnippet: buildControlSnippet(field, {
+            name: suggestFieldName(field, recommended),
+            autocomplete: recommended,
+            replaceAutocomplete: true,
+          }),
           docUrl: DOCS.autocompleteAttr.url,
           docLabel: DOCS.autocompleteAttr.label,
           rawLogIds: field.rawLogIds.slice(0, 2),
@@ -1207,6 +1557,7 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
         field.htmlType === 'HTML_TYPE_UNRECOGNIZED')
     ) {
       const recommended = OVERALL_TO_RECOMMENDED_TOKEN[field.overallType ?? ''];
+      const friendlyType = formatChromeType(field.overallType ?? '');
       push({
         ruleId: 'missing-or-unrecognised-autocomplete',
         stage: 'classified',
@@ -1214,16 +1565,21 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
         owner: 'site',
         fieldKey: field.key,
         fieldLabel: fieldDisplayLabel(field),
-        title: `Missing or unrecognised autocomplete token on "${fieldDisplayLabel(field)}"`,
-        explanation: `Chrome classified this field as ${field.overallType} using ${field.heuristicType && field.heuristicType !== 'UNKNOWN_TYPE' ? 'heuristics' : 'predictions'} because no valid HTML autocomplete token was recognised.`,
+        title: `Missing or unrecognised autocomplete value on "${fieldDisplayLabel(field)}"`,
+        explanation: `Chrome guessed this field is "${friendlyType}" using ${field.heuristicType && field.heuristicType !== 'UNKNOWN_TYPE' ? 'its built-in guesswork' : 'crowdsourced matching'} because no valid HTML autocomplete attribute was recognised.`,
+        matchedHtml: field.outerHtmlSnippet,
         fixSnippet: recommended
-          ? `<input name="${suggestFieldName(field, recommended)}" autocomplete="${recommended}">`
+          ? buildControlSnippet(field, {
+              name: suggestFieldName(field, recommended),
+              autocomplete: recommended,
+            })
           : undefined,
         docUrl: DOCS.autofill.url,
         docLabel: DOCS.autofill.label,
         rawLogIds: field.rawLogIds.slice(0, 2),
       });
     } else if (domOnlyForm && domHint) {
+      const suggested = suggestFieldName(field, domHint.token);
       push({
         ruleId: 'missing-or-unrecognised-autocomplete',
         stage: 'classified',
@@ -1232,12 +1588,18 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
         fieldKey: field.key,
         fieldLabel: fieldDisplayLabel(field),
         title: domHint.assignedToIdOrName
-          ? `Autocomplete token "${domHint.token}" placed in ${domHint.assignedToIdOrName} instead of autocomplete on "${fieldDisplayLabel(field)}"`
+          ? `Autocomplete value "${domHint.token}" placed in ${domHint.assignedToIdOrName} instead of autocomplete on "${fieldDisplayLabel(field)}"`
           : `Missing autocomplete="${domHint.token}" on "${fieldDisplayLabel(field)}"`,
         explanation: domHint.assignedToIdOrName
-          ? `This control sets ${domHint.assignedToIdOrName} (which matches a standard WHATWG autofill token) but omits the autocomplete attribute. Set autocomplete="${domHint.token}" explicitly so browsers do not have to guess.`
-          : `This ${domHint.reason} has no autocomplete attribute, so browsers must fall back to language-dependent heuristics. Set autocomplete="${domHint.token}" explicitly.`,
-        fixSnippet: `<input id="${field.domId || suggestFieldName(field, domHint.token)}" name="${suggestFieldName(field, domHint.token)}" autocomplete="${domHint.token}">`,
+          ? `This control sets ${domHint.assignedToIdOrName} (which matches a standard HTML autocomplete value) but omits the autocomplete attribute. Set autocomplete="${domHint.token}" explicitly so browsers do not have to guess.`
+          : `This ${domHint.reason} has no autocomplete attribute, so browsers must fall back to language-dependent guesswork. Set autocomplete="${domHint.token}" explicitly.`,
+        matchedHtml: field.outerHtmlSnippet,
+        fixSnippet: buildControlSnippet(field, {
+          id: safeTargetId(field, suggested),
+          name: suggested,
+          autocomplete: domHint.token,
+          includeId: true,
+        }),
         docUrl: DOCS.autofill.url,
         docLabel: DOCS.autofill.label,
         rawLogIds: field.rawLogIds.slice(0, 2),
@@ -1267,7 +1629,8 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
         fieldLabel: fieldDisplayLabel(field),
         title: `Numeric input "${fieldDisplayLabel(field)}" matched as a credit card CVC`,
         explanation:
-          'Chrome matched a credit card security code heuristic on a form with no card number - a common collision on 2FA or verification code inputs that causes card CVCs to be suggested in login flows.',
+          "Chrome's built-in guesswork matched a credit card security code on a form with no card number - a common collision on 2FA or verification code inputs that causes card CVCs to be suggested in login flows.",
+        matchedHtml: field.outerHtmlSnippet,
         fixSnippet: `<input name="${field.name || 'otp'}" inputmode="numeric" autocomplete="one-time-code">`,
         docUrl: DOCS.otp.url,
         docLabel: DOCS.otp.label,
@@ -1290,11 +1653,15 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
         owner: 'check',
         fieldKey: field.key,
         fieldLabel: fieldDisplayLabel(field),
-        title: `Sign-in field "${fieldDisplayLabel(field)}" triggered Address Email heuristics`,
+        title: `Sign-in field "${fieldDisplayLabel(field)}" triggered Address Email guesswork`,
         explanation: regexEvidence
-          ? `Chrome's EMAIL_ADDRESS regex matched "${regexEvidence.matchedSubstring}" in ${regexEvidence.matchIn} ("${regexEvidence.value}") while Password Manager treats this input as the username. Explicit autocomplete="username" avoids Address Autofill competing with Password Manager.`
-          : 'Address Autofill classified this login username input as EMAIL_ADDRESS. Set autocomplete="username" explicitly so Password Manager takes clear ownership.',
-        fixSnippet: `<input name="${field.name || 'username'}" autocomplete="username">`,
+          ? `Chrome's address email pattern matched "${regexEvidence.matchedSubstring}" in ${regexEvidence.matchIn} ("${regexEvidence.value}") while Password Manager treats this input as the username. Explicit autocomplete="username" avoids Address Autofill competing with Password Manager.`
+          : 'Address Autofill classified this login username input as an email address. Set autocomplete="username" explicitly so Password Manager takes clear ownership.',
+        matchedHtml: field.outerHtmlSnippet,
+        fixSnippet: buildControlSnippet(field, {
+          name: field.name || 'username',
+          autocomplete: 'username',
+        }),
         docUrl: DOCS.signIn.url,
         docLabel: DOCS.signIn.label,
         rawLogIds: regexEvidence ? [regexEvidence.rawLogId] : field.rawLogIds.slice(0, 2),
@@ -1303,10 +1670,7 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
   }
 
   // Rule 5: gpm-autocomplete-invariants-broken
-  if (
-    form.sources.includes('password-manager-internals') ||
-    (form.sources.includes('dom-snapshot') && formHasPassword)
-  ) {
+  if (form.sources.includes(SOURCE_PM) || formHasAuthHint) {
     const usernameFields: FieldRecord[] = [];
     const currentPwFields: FieldRecord[] = [];
     const newPwFields: FieldRecord[] = [];
@@ -1347,11 +1711,32 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
     }
     for (const bad of nonPwWithPwToken) {
       violations.push(
-        `"${fieldDisplayLabel(bad)}" uses autocomplete="${bad.autocompleteAttr}" on type="${bad.inputType}" (password tokens require type="password")`,
+        `"${fieldDisplayLabel(bad)}" uses autocomplete="${bad.autocompleteAttr}" on type="${bad.inputType}" (password values require type="password")`,
       );
     }
 
     if (violations.length > 0) {
+      const formContextText = [
+        form.formName,
+        form.actionUrl,
+        form.pageTitle,
+        ...form.fields.map((f) => `${f.label} ${f.name}`),
+      ]
+        .filter(Boolean)
+        .join(' ');
+      const passwordLikeCount = form.fields.filter(
+        (f) => f.inputType === 'password' || hasPasswordAutocompleteToken(f),
+      ).length;
+      const isSignUpFlow =
+        newPwFields.length > 0 ||
+        passwordLikeCount >= 2 ||
+        /\b(sign[\s_-]*up|register|create|confirm|repeat|change[\s_-]*password|reset)\b/i.test(
+          formContextText,
+        );
+      const pmFixSnippet = isSignUpFlow
+        ? `<form action="/signup" method="post">\n  <input name="username" type="email" autocomplete="username">\n  <input name="new-password" type="password" autocomplete="new-password">\n  <input name="confirm-password" type="password" autocomplete="new-password">\n</form>`
+        : `<form action="/login" method="post">\n  <input name="username" type="email" autocomplete="username">\n  <input name="password" type="password" autocomplete="current-password">\n</form>`;
+
       push({
         ruleId: 'gpm-autocomplete-invariants-broken',
         stage: 'classified',
@@ -1359,9 +1744,10 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
         owner: 'site',
         fieldKey: involvedField?.key,
         fieldLabel: involvedField ? fieldDisplayLabel(involvedField) : undefined,
-        title: 'Password Manager autocomplete rules violated (hints discarded)',
-        explanation: `Chrome Password Manager enforces strict per-form invariants and silently ignores all autocomplete attributes on a form if any one fails: ${violations.join('; ')}.`,
-        fixSnippet: `<form action="/login" method="post">\n  <input name="username" type="email" autocomplete="username">\n  <input name="password" type="password" autocomplete="current-password">\n</form>`,
+        title: 'Password Manager autocomplete rules violated (hints ignored)',
+        explanation: `Chrome Password Manager enforces strict per-form rules and silently ignores all autocomplete attributes on a form if any one fails: ${violations.join('; ')}.`,
+        matchedHtml: involvedField?.outerHtmlSnippet,
+        fixSnippet: pmFixSnippet,
         docUrl: DOCS.signIn.url,
         docLabel: DOCS.signIn.label,
         rawLogIds: [
@@ -1411,19 +1797,29 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
       const isPhone = field.inputType === 'tel' || field.overallType?.startsWith('PHONE_');
       const fieldLabel = fieldDisplayLabel(field);
       const phoneHint = isPhone
-        ? ' For local phone inputs with maxlength="10", use autocomplete="tel-national" instead of "tel".'
+        ? ' For local phone inputs with maxlength="10", use autocomplete="tel-national" instead of "tel" and avoid slicing values in JS.'
         : '';
+      const oldDesc = describeValueShape(mod.oldStructure);
+      const newDesc = describeValueShape(mod.newStructure);
       let title: string;
       let explanation: string;
+      let fixSnippet: string;
       if (cleared) {
         title = `Page JavaScript cleared "${fieldLabel}" right after autofill`;
-        explanation = `Right after Chrome autofilled "${fieldLabel}" (value shape '${mod.oldStructure}'), site JavaScript reset it to empty (''). Check input/change event handlers and framework controlled-input state.`;
+        explanation = `Right after Chrome autofilled "${fieldLabel}" with ${oldDesc}, site JavaScript cleared it to empty. Check input/change event handlers and framework controlled-input state so they sync autofilled values instead of wiping them.`;
+        fixSnippet = isPhone
+          ? `// Sync controlled state from browser autofill instead of clearing on input/change\ninput.addEventListener('input', (event) => {\n  setValue(event.target.value);\n});\n// If a phone mask rejects country codes (like +1), also set autocomplete="tel-national":\n// <input name="${field.name || 'phone'}" type="tel" autocomplete="tel-national">`
+          : `// Sync controlled state from browser autofill instead of clearing on input/change\ninput.addEventListener('input', (event) => {\n  setValue(event.target.value);\n});\n// Avoid resetting input.value = '' inside change, blur, or focus handlers`;
       } else if (truncated) {
         title = `Page JavaScript shortened "${fieldLabel}" after autofill`;
-        explanation = `Site JavaScript shortened the autofilled value from shape '${mod.oldStructure}' (${mod.oldStructure.length} chars) to '${mod.newStructure}' (${mod.newStructure.length} chars).${phoneHint}`;
+        explanation = `Site JavaScript shortened the autofilled value from ${oldDesc} to ${newDesc}.${phoneHint}`;
+        fixSnippet = isPhone
+          ? `<!-- Use tel-national for local numbers without a country code, and avoid slicing values in JS or maxlength -->\n<input name="${field.name || 'phone'}" type="tel" autocomplete="tel-national">`
+          : `// Avoid truncating autofilled values in input/change handlers or with a short maxlength\n// Check value.slice(...) masks so full values (such as international postal codes) fit`;
       } else {
         title = `Page JavaScript modified "${fieldLabel}" after autofill`;
-        explanation = `Site JavaScript reformatted the autofilled value from '${mod.oldStructure}' to '${mod.newStructure}'. Verify the formatted value passes form validation.`;
+        explanation = `Site JavaScript reformatted the autofilled value from "${mod.oldStructure}" to "${mod.newStructure}" (values scrubbed for privacy). Verify the formatted value passes form validation.`;
+        fixSnippet = `// Verify your input/change formatting handler preserves a valid value for form submission`;
       }
 
       push({
@@ -1435,11 +1831,9 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
         fieldLabel,
         title,
         explanation,
-        fixSnippet: isPhone
-          ? `<input name="${field.name || 'phone'}" type="tel" autocomplete="tel-national">`
-          : `// Ensure controlled state syncs from input events instead of resetting the field value on autofill`,
-        docUrl: isPhone ? DOCS.payment.url : DOCS.autofillEvent.url,
-        docLabel: isPhone ? DOCS.payment.label : DOCS.autofillEvent.label,
+        fixSnippet,
+        docUrl: isPhone && !cleared ? DOCS.payment.url : DOCS.autofillEvent.url,
+        docLabel: isPhone && !cleared ? DOCS.payment.label : DOCS.autofillEvent.label,
         rawLogIds: [mod.rawLogId],
       });
     }
@@ -1528,12 +1922,14 @@ function diagnoseForm(form: FormTimeline): FormDiagnosis {
   };
 
   const stages = computeLifecycleStages(form, findings);
-  const displayName = buildFormDisplayName(form);
+  const displayName = buildFormDisplayName(form, formIndexInMarker);
+  const pageLabel = buildPageLabel(form);
   const isNoise = isBackgroundNoiseForm(form, findings);
 
   return {
     form,
     displayName,
+    pageLabel,
     isBackgroundNoise: isNoise,
     stages,
     findings,
@@ -1547,29 +1943,38 @@ function highestSeverity(findings: Finding[]): StageState {
   return 'ok';
 }
 
+function buildParsedStageDetail(form: FormTimeline, parsedFindings: Finding[]): string {
+  if (parsedFindings.some((f) => f.ruleId === 'aborted-form-parsing')) {
+    return 'Parsing aborted';
+  }
+  if (form.isSyntheticUnowned) {
+    return `${form.fields.length} outside <form>`;
+  }
+  if (parsedFindings.length > 0) {
+    const parsedPlural = parsedFindings.length === 1 ? '' : 's';
+    return `${form.fields.length} fields (${parsedFindings.length} issue${parsedPlural})`;
+  }
+  return `${form.fields.length} field${form.fields.length === 1 ? '' : 's'}`;
+}
+
 function computeLifecycleStages(form: FormTimeline, findings: Finding[]): StageSummary[] {
   const byStage = (key: LifecycleStageKey) => findings.filter((f) => f.stage === key);
+  const domOnly =
+    form.sources.includes(SOURCE_DOM) &&
+    !form.sources.includes(SOURCE_AUTOFILL) &&
+    !form.sources.includes(SOURCE_PM);
 
   const parsedFindings = byStage('parsed');
-  const hasAbortFinding = parsedFindings.some((f) => f.ruleId === 'aborted-form-parsing');
-  const parsedPlural = parsedFindings.length === 1 ? '' : 's';
-  let parsedDetail = `${form.fields.length} fields`;
-  if (hasAbortFinding) {
-    parsedDetail = 'Parsing aborted';
-  } else if (form.isSyntheticUnowned) {
-    parsedDetail = `${form.fields.length} unowned fields`;
-  } else if (parsedFindings.length > 0) {
-    parsedDetail = `${form.fields.length} fields (${parsedFindings.length} issue${parsedPlural})`;
-  }
   const parsed: StageSummary = {
     key: 'parsed',
     label: 'Parsed',
     state: highestSeverity(parsedFindings),
-    detail: parsedDetail,
+    detail: buildParsedStageDetail(form, parsedFindings),
   };
 
   const classifiedFindings = byStage('classified');
   const classifiedPlural = classifiedFindings.length === 1 ? '' : 's';
+  const classifiedOkDetail = domOnly ? 'HTML hints OK' : 'Types matched';
   const classified: StageSummary = {
     key: 'classified',
     label: 'Classified',
@@ -1577,7 +1982,7 @@ function computeLifecycleStages(form: FormTimeline, findings: Finding[]): StageS
     detail:
       classifiedFindings.length > 0
         ? `${classifiedFindings.length} issue${classifiedPlural}`
-        : 'Types matched',
+        : classifiedOkDetail,
   };
 
   const filledFindings = byStage('filled');
@@ -1588,7 +1993,7 @@ function computeLifecycleStages(form: FormTimeline, findings: Finding[]): StageS
     f.fillAttempts.some((a) => a.status === 'skipped'),
   ).length;
   let filledState: StageState = 'none';
-  let filledDetail = 'Not triggered';
+  let filledDetail = domOnly ? NEEDS_CHROME_LOG : 'Not triggered';
   if (form.fillEvents.length > 0) {
     filledState = filledFindings.length > 0 ? highestSeverity(filledFindings) : 'ok';
     filledDetail =
@@ -1603,17 +2008,14 @@ function computeLifecycleStages(form: FormTimeline, findings: Finding[]): StageS
 
   const jsFindings = byStage('postFillJs');
   const jsMods = form.fields.reduce((acc, f) => acc + f.jsModifications.length, 0);
-  let postFillState: StageState;
-  let postFillDetail: string;
+  let postFillState: StageState = 'none';
+  let postFillDetail = domOnly ? NEEDS_CHROME_LOG : 'No fill recorded';
   if (jsMods > 0) {
     postFillState = highestSeverity(jsFindings);
     postFillDetail = `${jsMods} field modified`;
   } else if (form.fillEvents.length > 0) {
     postFillState = 'ok';
     postFillDetail = 'No JS overwrites';
-  } else {
-    postFillState = 'none';
-    postFillDetail = 'No fill recorded';
   }
   const postFillJs: StageSummary = {
     key: 'postFillJs',
@@ -1624,7 +2026,7 @@ function computeLifecycleStages(form: FormTimeline, findings: Finding[]): StageS
 
   const savedFindings = byStage('saved');
   let savedState: StageState = 'none';
-  let savedDetail = 'Not submitted';
+  let savedDetail = domOnly ? NEEDS_CHROME_LOG : 'Not submitted';
   if (form.submissionEvents.length > 0) {
     savedState = savedFindings.length > 0 ? highestSeverity(savedFindings) : 'ok';
     savedDetail = savedFindings.length > 0 ? 'Blocked / dropped' : 'Recorded';
@@ -1639,14 +2041,44 @@ function computeLifecycleStages(form: FormTimeline, findings: Finding[]): StageS
   return [parsed, classified, filled, postFillJs, saved];
 }
 
-function buildFormDisplayName(form: FormTimeline): string {
+function trimTrailingSlashes(path: string): string {
+  let end = path.length;
+  while (end > 0 && path.charAt(end - 1) === '/') end -= 1;
+  return path.slice(0, end);
+}
+
+function buildPageLabel(form: FormTimeline): string {
+  if (form.pageUrl && /^https?:\/\//i.test(form.pageUrl)) {
+    try {
+      const parsed = new URL(form.pageUrl);
+      const path = parsed.pathname === '/' ? '' : trimTrailingSlashes(parsed.pathname);
+      return `${parsed.origin}${path}`;
+    } catch {
+      return form.pageUrl;
+    }
+  }
+  if (form.pageUrl === 'Pasted HTML' || form.sourceFile === 'Pasted HTML') {
+    return 'Pasted HTML';
+  }
+  if (form.pageUrl && form.pageUrl.startsWith('file://')) {
+    return form.pageUrl.replace(/^file:\/\//, '') || form.sourceFile || 'Local HTML';
+  }
+  if (form.sourceFile) return form.sourceFile;
+  if (form.origin && form.origin !== 'unknown') return form.origin;
+  return 'Unknown page';
+}
+
+function buildFormDisplayName(form: FormTimeline, formIndexInMarker = 0): string {
   if (form.formName) return form.formName;
   if (form.isSyntheticUnowned) {
     return form.fields.length === 0 && (form.domLabels?.length ?? 0) > 0
-      ? 'Unowned page labels (outside <form>)'
-      : 'Unowned page inputs (no <form>)';
+      ? 'Labels outside <form>'
+      : 'Inputs outside <form>';
   }
-  if (form.pmParsingOutput || form.fields.some((f) => f.inputType === 'password')) {
+  if (
+    form.pmParsingOutput ||
+    form.fields.some((f) => f.inputType === 'password' || hasPasswordAutocompleteToken(f))
+  ) {
     return 'Sign-in / password form';
   }
   const fillProd = form.fillEvents[0]?.fillingProduct;
@@ -1655,20 +2087,58 @@ function buildFormDisplayName(form: FormTimeline): string {
   if (hasCard) return 'Payment form';
   const hasAddr = form.fields.some((f) => f.overallType?.startsWith('ADDRESS_'));
   if (hasAddr) return 'Address form';
-  return `Form #${form.formRendererId ?? form.id}`;
+  if (form.formRendererId) return `Form #${form.formRendererId}`;
+  return `Form ${formIndexInMarker + 1}`;
+}
+
+function hasBrokenPasswordHint(
+  field: FieldRecord,
+  fieldToken: string | undefined,
+  fieldFindings: Finding[],
+  formHasPmRuleError: boolean,
+  formFields: FieldRecord[],
+): boolean {
+  if (fieldFindings.some((f) => f.ruleId === 'gpm-autocomplete-invariants-broken')) {
+    return true;
+  }
+  if (
+    (fieldToken === 'current-password' || fieldToken === 'new-password') &&
+    field.inputType &&
+    field.inputType !== 'password'
+  ) {
+    return true;
+  }
+  if (!formHasPmRuleError || !fieldToken) return false;
+  if (fieldToken === 'username' || fieldToken === 'current-password') {
+    const count = formFields.filter(
+      (f) =>
+        f.autocompleteAttr &&
+        validateAutocompleteValue(f.autocompleteAttr).fieldToken === fieldToken,
+    ).length;
+    return count > 1;
+  }
+  if (fieldToken === 'new-password') {
+    const count = formFields.filter(
+      (f) =>
+        f.autocompleteAttr &&
+        validateAutocompleteValue(f.autocompleteAttr).fieldToken === 'new-password',
+    ).length;
+    return count > 2;
+  }
+  return false;
 }
 
 export function buildFieldDisplaySummaries(diagnosis: FormDiagnosis): FieldDisplaySummary[] {
+  const domOnly =
+    diagnosis.form.sources.includes(SOURCE_DOM) &&
+    !diagnosis.form.sources.includes(SOURCE_AUTOFILL) &&
+    !diagnosis.form.sources.includes(SOURCE_PM);
+  const formHasPmRuleError = diagnosis.findings.some(
+    (f) => f.ruleId === 'gpm-autocomplete-invariants-broken',
+  );
+
   return diagnosis.form.fields.map((field) => {
     const fieldFindings = diagnosis.findings.filter((f) => f.fieldKey === field.key);
-
-    const domOnly =
-      diagnosis.form.sources.includes('dom-snapshot') &&
-      !diagnosis.form.sources.includes('autofill-internals') &&
-      !diagnosis.form.sources.includes('password-manager-internals');
-    const formHasPassword = diagnosis.form.fields.some(
-      (f) => f.inputType === 'password' || PASSWORD_OVERALL_TYPES.has(f.overallType ?? ''),
-    );
 
     let htmlHintLabel = 'None';
     let htmlHintOk = false;
@@ -1677,7 +2147,15 @@ export function buildFieldDisplaySummaries(diagnosis: FormDiagnosis): FieldDispl
     } else if (field.autocompleteAttr) {
       const check = validateAutocompleteValue(field.autocompleteAttr);
       htmlHintLabel = `autocomplete="${check.normalized}"`;
-      htmlHintOk = check.status === 'valid';
+      htmlHintOk =
+        check.status === 'valid' &&
+        !hasBrokenPasswordHint(
+          field,
+          check.fieldToken,
+          fieldFindings,
+          formHasPmRuleError,
+          diagnosis.form.fields,
+        );
     } else if (
       field.htmlType &&
       field.htmlType !== 'HTML_TYPE_UNSPECIFIED' &&
@@ -1687,25 +2165,30 @@ export function buildFieldDisplaySummaries(diagnosis: FormDiagnosis): FieldDispl
         .replace(/^HTML_TYPE_/, '')
         .toLowerCase()
         .replace(/_/g, '-');
-      htmlHintOk = true;
+      htmlHintOk = !fieldFindings.some((f) => f.ruleId === 'gpm-autocomplete-invariants-broken');
     } else if (field.pmRole) {
       htmlHintLabel = 'None logged';
     }
 
     const guessParts: string[] = [];
+    let chromeGuessRaw: string | undefined;
     if (field.overallType && field.overallType !== 'UNKNOWN_TYPE') {
-      guessParts.push(field.overallType);
+      guessParts.push(formatChromeType(field.overallType));
+      chromeGuessRaw = field.overallType;
     }
     if (field.pmRole) {
-      guessParts.push(`PM: ${field.pmRole}`);
+      guessParts.push(`Passwords: ${field.pmRole}`);
     }
-    if (guessParts.length === 0 && domOnly) {
-      const domHint = inferExpectedAutocompleteFromDom(field, diagnosis.form, formHasPassword);
-      guessParts.push(domHint ? `DOM: ${domHint.token}` : 'DOM only');
+    let chromeGuessLabel: string;
+    if (guessParts.length > 0) {
+      chromeGuessLabel = guessParts.join(' · ');
+    } else if (domOnly) {
+      chromeGuessLabel = 'DOM only (no Chrome log)';
+    } else {
+      chromeGuessLabel = 'Unclassified';
     }
-    const chromeGuessLabel = guessParts.length > 0 ? guessParts.join(' · ') : 'Unclassified';
 
-    let fillOutcomeLabel = 'Not triggered';
+    let fillOutcomeLabel = domOnly ? NEEDS_CHROME_LOG : 'Not triggered';
     let fillOutcomeState: StageState = 'none';
     const lastAttempt = field.fillAttempts.at(-1);
     const lastJs = field.jsModifications.at(-1);
@@ -1716,8 +2199,9 @@ export function buildFieldDisplaySummaries(diagnosis: FormDiagnosis): FieldDispl
       fillOutcomeLabel = 'Shortened by JS';
       fillOutcomeState = 'warning';
     } else if (lastAttempt?.status === 'skipped') {
+      const skipFinding = fieldFindings.find((f) => f.ruleId === 'field-skipped-on-fill');
       fillOutcomeLabel = `Skipped: ${lastAttempt.skipReason ?? 'not filled'}`;
-      fillOutcomeState = 'warning';
+      fillOutcomeState = skipFinding?.severity === 'info' ? 'none' : 'warning';
     } else if (lastAttempt?.status === 'filled') {
       fillOutcomeLabel = lastJs ? 'Filled (JS reformatted)' : 'Filled';
       fillOutcomeState = 'ok';
@@ -1732,15 +2216,102 @@ export function buildFieldDisplaySummaries(diagnosis: FormDiagnosis): FieldDispl
       htmlHintLabel,
       htmlHintOk,
       chromeGuessLabel,
+      chromeGuessRaw,
       fillOutcomeLabel,
       fillOutcomeState,
     };
   });
 }
 
+function severityOrderRank(severity: Severity): number {
+  if (severity === 'error') return 0;
+  if (severity === 'warning') return 1;
+  return 2;
+}
+
+function summarizeMarkers(
+  markers: MarkerDiagnosis[],
+  includeNoise: boolean,
+): {
+  findings: FlatFinding[];
+  totalFindings: { error: number; warning: number; info: number };
+} {
+  const totalFindings = { error: 0, warning: 0, info: 0 };
+  const flat: FlatFinding[] = [];
+  for (const m of markers) {
+    for (const fd of m.forms) {
+      if (!includeNoise && fd.isBackgroundNoise) continue;
+      totalFindings.error += fd.counts.error;
+      totalFindings.warning += fd.counts.warning;
+      totalFindings.info += fd.counts.info;
+      for (const finding of fd.findings) {
+        flat.push({
+          ...finding,
+          markerIndex: m.index,
+          markerLabel: m.label,
+          formName: fd.displayName,
+          pageLabel: fd.pageLabel,
+        });
+      }
+    }
+  }
+  flat.sort((a, b) => {
+    const sevDiff = severityOrderRank(a.severity) - severityOrderRank(b.severity);
+    if (sevDiff !== 0) return sevDiff;
+    return a.markerIndex - b.markerIndex;
+  });
+  return { findings: flat, totalFindings };
+}
+
+export function filterDiagnosis(
+  diagnosis: SessionDiagnosis,
+  options: DiagnosisFilterOptions = {},
+): SessionDiagnosis {
+  const includeNoise = Boolean(options.includeNoise);
+  const sevSet =
+    options.severities && options.severities.length > 0 ? new Set(options.severities) : null;
+  const ownerSet = options.owners && options.owners.length > 0 ? new Set(options.owners) : null;
+
+  const targetMarkers =
+    options.markerIndex !== undefined
+      ? diagnosis.markers.filter((m) => m.index === options.markerIndex)
+      : diagnosis.markers;
+
+  const markers: MarkerDiagnosis[] = targetMarkers.map((marker) => {
+    const forms = marker.forms
+      .filter((fd) => includeNoise || !fd.isBackgroundNoise)
+      .map((fd) => {
+        const filteredFindings = fd.findings.filter(
+          (f) => (!sevSet || sevSet.has(f.severity)) && (!ownerSet || ownerSet.has(f.owner)),
+        );
+        return {
+          ...fd,
+          stages:
+            sevSet || ownerSet ? computeLifecycleStages(fd.form, filteredFindings) : fd.stages,
+          findings: filteredFindings,
+          counts: {
+            error: filteredFindings.filter((f) => f.severity === 'error').length,
+            warning: filteredFindings.filter((f) => f.severity === 'warning').length,
+            info: filteredFindings.filter((f) => f.severity === 'info').length,
+          },
+        };
+      });
+    return { ...marker, forms };
+  });
+
+  const { findings, totalFindings } = summarizeMarkers(markers, includeNoise);
+  return {
+    metadata: diagnosis.metadata,
+    markers,
+    findings,
+    totalFindings,
+    warnings: diagnosis.warnings,
+  };
+}
+
 export function diagnoseSession(session: SessionModel): SessionDiagnosis {
   const markers: MarkerDiagnosis[] = session.markers.map((marker) => {
-    const forms = marker.forms.map(diagnoseForm);
+    const forms = marker.forms.map((form, idx) => diagnoseForm(form, idx));
     // Sort: real forms with most errors/warnings first, background noise last
     forms.sort((a, b) => {
       if (a.isBackgroundNoise !== b.isBackgroundNoise) return a.isBackgroundNoise ? 1 : -1;
@@ -1755,19 +2326,12 @@ export function diagnoseSession(session: SessionModel): SessionDiagnosis {
     };
   });
 
-  const totalFindings = { error: 0, warning: 0, info: 0 };
-  for (const m of markers) {
-    for (const f of m.forms) {
-      if (f.isBackgroundNoise) continue;
-      totalFindings.error += f.counts.error;
-      totalFindings.warning += f.counts.warning;
-      totalFindings.info += f.counts.info;
-    }
-  }
+  const { findings, totalFindings } = summarizeMarkers(markers, false);
 
   return {
     metadata: session.metadata,
     markers,
+    findings,
     totalFindings,
     warnings: session.warnings,
   };

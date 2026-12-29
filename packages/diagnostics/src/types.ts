@@ -37,8 +37,13 @@ export interface Finding {
   formId: string;
   fieldKey?: string;
   fieldLabel?: string;
+  sourceFile?: string;
+  pageUrl?: string;
+  selector?: string;
+  line?: number;
   title: string;
   explanation: string;
+  matchedHtml?: string;
   fixSnippet?: string;
   docUrl: string;
   docLabel: string;
@@ -48,6 +53,7 @@ export interface Finding {
 export interface FormDiagnosis {
   form: FormTimeline;
   displayName: string;
+  pageLabel: string;
   isBackgroundNoise: boolean;
   stages: StageSummary[];
   findings: Finding[];
@@ -56,6 +62,20 @@ export interface FormDiagnosis {
     warning: number;
     info: number;
   };
+}
+
+export interface FlatFinding extends Finding {
+  markerIndex: number;
+  markerLabel: string;
+  formName: string;
+  pageLabel: string;
+}
+
+export interface DiagnosisFilterOptions {
+  markerIndex?: number;
+  includeNoise?: boolean;
+  severities?: Severity[];
+  owners?: FindingOwner[];
 }
 
 export interface MarkerDiagnosis {
@@ -67,6 +87,7 @@ export interface MarkerDiagnosis {
 export interface SessionDiagnosis {
   metadata: SessionMetadata;
   markers: MarkerDiagnosis[];
+  findings: FlatFinding[];
   totalFindings: {
     error: number;
     warning: number;
@@ -107,6 +128,7 @@ export interface FieldDisplaySummary {
   htmlHintLabel: string;
   htmlHintOk: boolean;
   chromeGuessLabel: string;
+  chromeGuessRaw?: string;
   fillOutcomeLabel: string;
   fillOutcomeState: StageState;
 }

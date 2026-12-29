@@ -87,7 +87,10 @@ function computeVisibility(el: Element, inputType: string): boolean {
   if (inputType === 'hidden') return false;
   if (el.hasAttribute('hidden') || el.closest('[hidden]')) return false;
   if (typeof el.getBoundingClientRect === 'function') {
-    const rect = el.getBoundingClientRect();
+    const rect =
+      typeof el.getBoundingClientRect === 'function'
+        ? el.getBoundingClientRect()
+        : { width: 1, height: 1 };
     // In headless/browser contexts, rendered visible controls have non-zero geometry.
     // Some JSDOM/linkedom implementations stub getBoundingClientRect() to all zeros; treat only
     // browser windows with innerWidth > 0 as layout-capable.
@@ -170,11 +173,214 @@ function detectsGroupHeading(labelEl: Element): boolean {
   return false;
 }
 
+const SIMPLE_CSS_IDENT = /^[A-Za-z_-][A-Za-z0-9_-]*$/;
+
+function escapeCssAttr(val: string): string {
+  return val.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+function formatTagIdSelector(tag: string, id: string): string {
+  return SIMPLE_CSS_IDENT.test(id) ? `${tag}#${id}` : `${tag}[id="${escapeCssAttr(id)}"]`;
+}
+
+function siblingOfTypeSegment(el: Element): string {
+  const tag = el.tagName.toLowerCase();
+  const parent = el.parentElement;
+  if (!parent) return tag;
+  const sameTagSiblings = Array.from(parent.children).filter(
+    (c) => c.tagName.toLowerCase() === tag,
+  );
+  if (sameTagSiblings.length <= 1) return tag;
+  return `${tag}:nth-of-type(${sameTagSiblings.indexOf(el) + 1})`;
+}
+
+function formSelectorPrefix(
+  formEl: Element | null,
+  totalForms: number,
+  idCounts: Map<string, number>,
+): string {
+  if (!formEl) return '';
+  const fId = formEl.getAttribute('id')?.trim();
+  if (fId && idCounts.get(fId) === 1) return formatTagIdSelector('form', fId);
+  const fName = formEl.getAttribute('name')?.trim();
+  if (fName) return `form[name="${escapeCssAttr(fName)}"]`;
+  if (totalForms <= 1) return 'form';
+  return siblingOfTypeSegment(formEl);
+}
+
+function buildElementPath(el: Element, stopAt: Element | null): string {
+  const parts: string[] = [];
+  let cur: Element | null = el;
+  while (cur && cur !== stopAt && cur.tagName.toLowerCase() !== 'body' && parts.length < 6) {
+    parts.unshift(siblingOfTypeSegment(cur));
+    cur = cur.parentElement;
+  }
+  return parts.join(' > ');
+}
+
+function buildCssSelector(
+  el: Element,
+  ownerForm: Element | null,
+  doc: Document,
+  totalForms: number,
+  idCounts: Map<string, number>,
+): string {
+  const tag = el.tagName.toLowerCase();
+  const prefix = formSelectorPrefix(ownerForm, totalForms, idCounts);
+  const idAttr = el.getAttribute('id')?.trim() ?? '';
+  if (idAttr && idCounts.get(idAttr) === 1) {
+    const idSel = formatTagIdSelector(tag, idAttr);
+    return prefix ? `${prefix} ${idSel}` : idSel;
+  }
+
+  const scope: ParentNode = ownerForm ?? doc;
+  const nameAttr = el.getAttribute('name')?.trim() ?? '';
+  if (nameAttr) {
+    const sameNameCount = Array.from(scope.querySelectorAll(tag)).filter(
+      (n) => (n.getAttribute('name')?.trim() ?? '') === nameAttr,
+    ).length;
+    if (sameNameCount === 1) {
+      const nameSel = `${tag}[name="${escapeCssAttr(nameAttr)}"]`;
+      return prefix ? `${prefix} ${nameSel}` : nameSel;
+    }
+  }
+
+  if (tag === 'label') {
+    const htmlFor = el.getAttribute('for')?.trim() ?? '';
+    if (htmlFor) {
+      const sameForCount = Array.from(scope.querySelectorAll('label')).filter(
+        (n) => (n.getAttribute('for')?.trim() ?? '') === htmlFor,
+      ).length;
+      if (sameForCount === 1) {
+        const forSel = `label[for="${escapeCssAttr(htmlFor)}"]`;
+        return prefix ? `${prefix} ${forSel}` : forSel;
+      }
+    }
+  }
+
+  const relPath = buildElementPath(el, ownerForm);
+  return prefix ? `${prefix} > ${relPath}` : relPath;
+}
+
+function countNewlines(str: string, from: number, to: number): number {
+  let count = 0;
+  for (let i = from; i < to; i += 1) {
+    if (str.charCodeAt(i) === 10) count += 1;
+  }
+  return count;
+}
+
+function findTagClose(html: string, start: number): number {
+  let quote = '';
+  for (let i = start; i < html.length; i += 1) {
+    const ch = html.charAt(i);
+    if (quote) {
+      if (ch === quote) quote = '';
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '>') {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function recordOpeningTagLine(
+  tagName: string,
+  tagBody: string,
+  line: number,
+  controlEntries: { tag: string; line: number }[],
+  labelEntries: number[],
+): void {
+  if (tagName === 'label') {
+    labelEntries.push(line);
+  } else if (tagName === 'select' || tagName === 'textarea') {
+    controlEntries.push({ tag: tagName, line });
+  } else if (tagName === 'input') {
+    const typeMatch = tagBody.match(/\btype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s/>]+))/i);
+    const inputType = (typeMatch?.[1] ?? typeMatch?.[2] ?? typeMatch?.[3] ?? 'text')
+      .trim()
+      .toLowerCase();
+    if (!NON_FIELD_INPUT_TYPES.has(inputType || 'text')) {
+      controlEntries.push({ tag: 'input', line });
+    }
+  }
+}
+
+function extractStaticHtmlLineMaps(
+  rawHtml: string,
+  controls: Element[],
+  labels: Element[],
+): { controlLines: Map<Element, number>; labelLines: Map<Element, number> } {
+  const controlEntries: { tag: string; line: number }[] = [];
+  const labelEntries: number[] = [];
+
+  let line = 1;
+  let pos = 0;
+  while (pos < rawHtml.length) {
+    const lt = rawHtml.indexOf('<', pos);
+    if (lt === -1) break;
+    line += countNewlines(rawHtml, pos, lt);
+
+    if (rawHtml.startsWith('<!--', lt)) {
+      const endComment = rawHtml.indexOf('-->', lt + 4);
+      const nextPos = endComment === -1 ? rawHtml.length : endComment + 3;
+      line += countNewlines(rawHtml, lt, nextPos);
+      pos = nextPos;
+      continue;
+    }
+
+    const gt = findTagClose(rawHtml, lt + 1);
+    if (gt === -1) break;
+    const tagBody = rawHtml.slice(lt + 1, gt);
+    const tagMatch = tagBody.match(/^([A-Za-z][A-Za-z0-9-]*)(?=[\s/>]|$)/);
+    const tagName = tagMatch?.[1]?.toLowerCase() ?? '';
+
+    if (tagName === 'script' || tagName === 'style') {
+      const closeRe = tagName === 'script' ? /<\/script\s*>/i : /<\/style\s*>/i;
+      const tail = rawHtml.slice(gt + 1);
+      const closeMatch = closeRe.exec(tail);
+      const nextPos = closeMatch
+        ? gt + 1 + closeMatch.index + closeMatch[0].length
+        : rawHtml.length;
+      line += countNewlines(rawHtml, lt, nextPos);
+      pos = nextPos;
+      continue;
+    }
+
+    recordOpeningTagLine(tagName, tagBody, line, controlEntries, labelEntries);
+    line += countNewlines(rawHtml, lt, gt + 1);
+    pos = gt + 1;
+  }
+
+  const controlLines = new Map<Element, number>();
+  if (
+    controlEntries.length === controls.length &&
+    controlEntries.every((entry, idx) => controls.at(idx)?.tagName.toLowerCase() === entry.tag)
+  ) {
+    controls.forEach((el, idx) => {
+      const entry = controlEntries.at(idx);
+      if (entry) controlLines.set(el, entry.line);
+    });
+  }
+
+  const labelLines = new Map<Element, number>();
+  if (labelEntries.length === labels.length) {
+    labels.forEach((el, idx) => {
+      const ln = labelEntries.at(idx);
+      if (ln !== undefined) labelLines.set(el, ln);
+    });
+  }
+
+  return { controlLines, labelLines };
+}
+
 export interface CollectDomSnapshotOptions {
   url?: string;
   markerIndex?: number;
   markerLabel?: string;
   devtoolsIssues?: DevToolsFormIssue[];
+  rawHtml?: string;
 }
 
 /**
@@ -202,6 +408,10 @@ export function collectDomSnapshotFromDocument(
   const controlElements = Array.from(doc.querySelectorAll('input, select, textarea')).filter(
     isFormFieldControl,
   );
+  const labelElements = Array.from(doc.querySelectorAll('label'));
+  const { controlLines, labelLines } = options.rawHtml
+    ? extractStaticHtmlLineMaps(options.rawHtml, controlElements, labelElements)
+    : { controlLines: new Map<Element, number>(), labelLines: new Map<Element, number>() };
 
   // Map each form (or null for unowned) to its ordered controls
   const controlsByForm = new Map<number | null, Element[]>();
@@ -218,7 +428,7 @@ export function collectDomSnapshotFromDocument(
   const nearbyLabelByControl = new Map<Element, string>();
   const labelsByForm = new Map<number | null, DomLabelSnapshot[]>();
 
-  for (const labelEl of Array.from(doc.querySelectorAll('label'))) {
+  for (const labelEl of labelElements) {
     const text = cleanText(labelEl);
     const htmlFor = labelEl.getAttribute('for');
     const ownerForm = labelEl.closest('form');
@@ -285,6 +495,8 @@ export function collectDomSnapshotFromDocument(
       looksLikeGroupHeading,
       nearbyFieldIndex,
       formDomIndex,
+      selector: buildCssSelector(labelEl, ownerForm, doc, formElements.length, idCounts),
+      line: labelLines.get(labelEl),
       outerHtmlSnippet: snippetForElement(labelEl),
     };
     const bucket = labelsByForm.get(formDomIndex) ?? [];
@@ -335,6 +547,8 @@ export function collectDomSnapshotFromDocument(
         required: el.hasAttribute('required') || undefined,
         inputMode: el.getAttribute('inputmode')?.trim() || undefined,
         maxLength: Number.isNaN(parsedMaxLen) ? undefined : parsedMaxLen,
+        selector: buildCssSelector(el, findOwnerForm(el, doc), doc, formElements.length, idCounts),
+        line: controlLines.get(el),
         outerHtmlSnippet: snippetForElement(el),
       };
     });
@@ -520,7 +734,14 @@ export function parseDomSnapshot(snapshot: DomSnapshotDocument, fileName?: strin
           : undefined,
         duplicateIdCount: df.duplicateIdCount,
         placeholder: df.placeholder,
+        tag: df.tag,
         inputType: df.inputType,
+        required: df.required,
+        inputMode: df.inputMode,
+        maxLength: df.maxLength,
+        selector: df.selector,
+        line: df.line,
+        outerHtmlSnippet: df.outerHtmlSnippet,
         autocompleteAttr: df.autocompleteAttr !== null ? df.autocompleteAttr : undefined,
         autocompleteAttrPresent: df.autocompleteAttr !== null,
         isVisible: df.isVisible,
@@ -545,6 +766,9 @@ export function parseDomSnapshot(snapshot: DomSnapshotDocument, fileName?: strin
       markerIndex,
       markerLabel,
       origin,
+      sourceFile: fileName,
+      pageUrl: snapshot.url,
+      pageTitle: snapshot.title,
       actionUrl: domForm.actionUrl,
       formName: domForm.nameAttr || domForm.idAttr || undefined,
       formAutocompleteAttr: domForm.autocompleteAttr,
@@ -576,6 +800,9 @@ export function parseDomSnapshot(snapshot: DomSnapshotDocument, fileName?: strin
         markerIndex,
         markerLabel,
         origin,
+        sourceFile: fileName,
+        pageUrl: snapshot.url,
+        pageTitle: snapshot.title,
         formRendererId: '0',
         isSyntheticUnowned: true,
         frames: [],
@@ -604,6 +831,9 @@ export function parseDomSnapshot(snapshot: DomSnapshotDocument, fileName?: strin
           markerIndex,
           markerLabel,
           origin,
+          sourceFile: fileName,
+          pageUrl: snapshot.url,
+          pageTitle: snapshot.title,
           formRendererId: '0',
           isSyntheticUnowned: true,
           frames: [],
@@ -624,6 +854,22 @@ export function parseDomSnapshot(snapshot: DomSnapshotDocument, fileName?: strin
     }
   }
 
+  const warnings: string[] = [];
+  if (forms.length === 0) {
+    const label = fileName || snapshot.url || 'input';
+    const isJsonSnapshot = Boolean(fileName?.toLowerCase().endsWith('.json'));
+    if (isJsonSnapshot) {
+      const target = snapshot.url || label;
+      warnings.push(
+        `No forms or form controls were found in this live DOM snapshot ("${target}"). Make sure the form or modal is open and visible on screen before running the snippet (inputs inside Shadow DOM are not yet captured).`,
+      );
+    } else {
+      warnings.push(
+        `No forms or form controls were found in "${label}". If this page is rendered by client-side JavaScript (SPA), capture a live DOM snapshot from Chrome DevTools instead.`,
+      );
+    }
+  }
+
   return {
     metadata: {
       sources: ['dom-snapshot'],
@@ -637,7 +883,7 @@ export function parseDomSnapshot(snapshot: DomSnapshotDocument, fileName?: strin
       },
     ],
     rawLogs,
-    warnings: [],
+    warnings,
   };
 }
 
@@ -725,6 +971,42 @@ export const DOM_SNAPSHOT_COLLECTOR_SCRIPT = `(() => {
     }
     return false;
   };
+  const escAttr = (v) => v.replace(/\\\\/g, '\\\\\\\\').replace(/"/g, '\\\\"');
+  const idSel = (tag, id) => (/^[A-Za-z_-][A-Za-z0-9_-]*$/.test(id) ? tag + '#' + id : tag + '[id="' + escAttr(id) + '"]');
+  const sibSeg = (el) => {
+    const tag = el.tagName.toLowerCase();
+    const p = el.parentElement;
+    if (!p) return tag;
+    const same = Array.from(p.children).filter((c) => c.tagName.toLowerCase() === tag);
+    return same.length <= 1 ? tag : tag + ':nth-of-type(' + (same.indexOf(el) + 1) + ')';
+  };
+  const cssSel = (el, formEl) => {
+    const tag = el.tagName.toLowerCase();
+    let prefix = '';
+    if (formEl) {
+      const fId = formEl.getAttribute('id')?.trim();
+      const fName = formEl.getAttribute('name')?.trim();
+      if (fId && idCounts.get(fId) === 1) prefix = idSel('form', fId);
+      else if (fName) prefix = 'form[name="' + escAttr(fName) + '"]';
+      else prefix = formEls.length <= 1 ? 'form' : sibSeg(formEl);
+    }
+    const idAttr = (el.getAttribute('id') || '').trim();
+    if (idAttr && idCounts.get(idAttr) === 1) return prefix ? prefix + ' ' + idSel(tag, idAttr) : idSel(tag, idAttr);
+    const scope = formEl || document;
+    const nameAttr = (el.getAttribute('name') || '').trim();
+    if (nameAttr && Array.from(scope.querySelectorAll(tag)).filter((n) => (n.getAttribute('name') || '').trim() === nameAttr).length === 1) {
+      const ns = tag + '[name="' + escAttr(nameAttr) + '"]';
+      return prefix ? prefix + ' ' + ns : ns;
+    }
+    const parts = [];
+    let cur = el;
+    while (cur && cur !== formEl && cur.tagName.toLowerCase() !== 'body' && parts.length < 6) {
+      parts.unshift(sibSeg(cur));
+      cur = cur.parentElement;
+    }
+    const rel = parts.join(' > ');
+    return prefix ? prefix + ' > ' + rel : rel;
+  };
   for (const lbl of document.querySelectorAll('label')) {
     const text = clean(lbl);
     const htmlFor = lbl.getAttribute('for');
@@ -785,6 +1067,7 @@ export const DOM_SNAPSHOT_COLLECTOR_SCRIPT = `(() => {
       ...(looksLikeGroupHeading ? { looksLikeGroupHeading } : {}),
       ...(nearbyFieldIndex !== undefined ? { nearbyFieldIndex } : {}),
       formDomIndex,
+      selector: cssSel(lbl, owner),
       outerHtmlSnippet: snippet(lbl),
     });
     labelsByForm.set(formDomIndex, arr);
@@ -796,7 +1079,7 @@ export const DOM_SNAPSHOT_COLLECTOR_SCRIPT = `(() => {
     const acRaw = el.getAttribute('autocomplete');
     const ariaLabelledBy = el.getAttribute('aria-labelledby')?.trim() || undefined;
     const brokenIds = ariaLabelledBy ? ariaLabelledBy.split(/\\s+/).filter((id) => id && !document.getElementById(id)) : [];
-    const rect = el.getBoundingClientRect();
+    const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : { width: 1, height: 1 };
     const isVisible = inputType !== 'hidden' && !el.hasAttribute('hidden') && !el.closest('[hidden]') && rect.width > 0 && rect.height > 0;
     const ml = el.getAttribute('maxlength');
     const maxLen = ml ? Number.parseInt(ml, 10) : NaN;
@@ -822,6 +1105,7 @@ export const DOM_SNAPSHOT_COLLECTOR_SCRIPT = `(() => {
       ...(el.hasAttribute('required') ? { required: true } : {}),
       ...(el.getAttribute('inputmode')?.trim() ? { inputMode: el.getAttribute('inputmode').trim() } : {}),
       ...(!Number.isNaN(maxLen) ? { maxLength: maxLen } : {}),
+      selector: cssSel(el, ownerForm(el)),
       outerHtmlSnippet: snippet(el),
     };
   });
@@ -854,4 +1138,25 @@ export const DOM_SNAPSHOT_COLLECTOR_SCRIPT = `(() => {
     forms,
     ...(unownedControls.length === 0 && unownedLabels.length > 0 ? { unownedLabels } : {}),
   };
+})()`;
+
+/**
+ * Chrome DevTools Console wrapper around `DOM_SNAPSHOT_COLLECTOR_SCRIPT`.
+ * Copies pretty-printed JSON to the clipboard when `copy()` is available,
+ * logs a clear summary message, and returns the snapshot object instead of `undefined`.
+ */
+export const DOM_SNAPSHOT_DEVTOOLS_SNIPPET = `(() => {
+  const snapshot = ${DOM_SNAPSHOT_COLLECTOR_SCRIPT};
+  const fieldCount = snapshot.forms.reduce((sum, form) => sum + form.fields.length, 0);
+  if (typeof copy === 'function') {
+    copy(JSON.stringify(snapshot, null, 2));
+    console.info(
+      \`[good-form] Copied DOM snapshot (\${snapshot.forms.length} form(s), \${fieldCount} field(s)) to clipboard. Paste it into good-form.\`,
+    );
+  } else {
+    console.info(
+      \`[good-form] Captured DOM snapshot (\${snapshot.forms.length} form(s), \${fieldCount} field(s)). Right-click the object below and choose "Copy object".\`,
+    );
+  }
+  return snapshot;
 })()`;

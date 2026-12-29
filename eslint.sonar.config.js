@@ -14,4 +14,11 @@ export default [
       'sonarjs/pseudo-random': 'off',
     },
   },
+  {
+    // Parsers unit test executes the static shipped DevTools snippet inside an isolated node:vm context.
+    files: ['packages/parsers/test/parsers.test.ts'],
+    rules: {
+      'sonarjs/code-eval': 'off',
+    },
+  },
 ];

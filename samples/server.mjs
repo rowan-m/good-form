@@ -16,6 +16,12 @@ const MIME_TYPES = {
 const server = http.createServer((req, res) => {
   const url = new URL(req.url ?? '/', `http://${host}:${port}`);
 
+  if (url.pathname === '/favicon.ico') {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
+
   // Handle real POST form submissions with a 303 redirect so Chrome Autofill
   // and Password Manager observe a standard navigation and trigger save/import flows.
   if (req.method === 'POST' && url.pathname === '/submitted') {

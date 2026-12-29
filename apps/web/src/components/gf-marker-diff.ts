@@ -81,17 +81,19 @@ export class GfMarkerDiff extends LitElement {
       color: var(--err);
     }
 
-    h3 {
+    h2.section-heading {
       margin: 16px 0 8px;
       font-size: 13px;
+      font-weight: 600;
       text-transform: uppercase;
       letter-spacing: 0.04em;
       color: var(--ink-muted);
     }
 
-    ul {
+    ul.diff-list {
       margin: 0;
-      padding-left: 18px;
+      padding-left: 0;
+      list-style: none;
       display: flex;
       flex-direction: column;
       gap: 6px;
@@ -106,14 +108,18 @@ export class GfMarkerDiff extends LitElement {
       font-size: 12px;
     }
 
+    .table-wrap {
+      max-width: 100%;
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      margin-bottom: 8px;
+    }
+
     .transitions-table {
       width: 100%;
       border-collapse: collapse;
       font-size: 13px;
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-      overflow: hidden;
-      margin-bottom: 8px;
     }
 
     .transitions-table th {
@@ -195,6 +201,8 @@ export class GfMarkerDiff extends LitElement {
           <label>
             Before:
             <select
+              id="diff-before"
+              name="diff-before"
               .value=${String(this.beforeIndex)}
               @change=${(e: Event) =>
                 this.emitChange(Number((e.target as HTMLSelectElement).value), this.afterIndex)}
@@ -210,6 +218,8 @@ export class GfMarkerDiff extends LitElement {
           <label>
             After:
             <select
+              id="diff-after"
+              name="diff-after"
               .value=${String(this.afterIndex)}
               @change=${(e: Event) =>
                 this.emitChange(this.beforeIndex, Number((e.target as HTMLSelectElement).value))}
@@ -242,43 +252,45 @@ export class GfMarkerDiff extends LitElement {
         ${
           this.diff.fieldTransitions.length > 0
             ? html`
-                <h3>Field transitions</h3>
-                <table class="transitions-table">
-                  <thead>
-                    <tr>
-                      <th>Status</th>
-                      <th>Field</th>
-                      <th>Before</th>
-                      <th>After</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    ${this.diff.fieldTransitions.map(
-                      (ft) => html`
-                        <tr>
-                          <td>
-                            <span class="tag ${ft.improved ? 'tag-ok' : 'tag-warn'}"
-                              >${ft.improved ? 'Improved' : 'Changed'}</span
-                            >
-                          </td>
-                          <td class="mono">${ft.fieldName}</td>
-                          <td class="mono">${ft.beforeSummary}</td>
-                          <td class="mono">${ft.afterSummary}</td>
-                        </tr>
-                      `,
-                    )}
-                  </tbody>
-                </table>
+                <h2 class="section-heading">Field transitions</h2>
+                <div class="table-wrap">
+                  <table class="transitions-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Status</th>
+                        <th scope="col">Field</th>
+                        <th scope="col">Before</th>
+                        <th scope="col">After</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${this.diff.fieldTransitions.map(
+                        (ft) => html`
+                          <tr>
+                            <td>
+                              <span class="tag ${ft.improved ? 'tag-ok' : 'tag-warn'}"
+                                >${ft.improved ? 'Improved' : 'Changed'}</span
+                              >
+                            </td>
+                            <td class="mono">${ft.fieldName}</td>
+                            <td class="mono">${ft.beforeSummary}</td>
+                            <td class="mono">${ft.afterSummary}</td>
+                          </tr>
+                        `,
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               `
             : null
         }
 
-        <h3>Resolved (${this.diff.resolved.length})</h3>
+        <h2 class="section-heading">Resolved (${this.diff.resolved.length})</h2>
         ${
           this.diff.resolved.length === 0
             ? html`<p class="empty">No findings resolved between these markers.</p>`
             : html`
-                <ul>
+                <ul class="diff-list">
                   ${this.diff.resolved.map(
                     (item) => html`
                       <li>
@@ -293,8 +305,8 @@ export class GfMarkerDiff extends LitElement {
         ${
           this.diff.added.length > 0
             ? html`
-                <h3>New findings (${this.diff.added.length})</h3>
-                <ul>
+                <h2 class="section-heading">New findings (${this.diff.added.length})</h2>
+                <ul class="diff-list">
                   ${this.diff.added.map(
                     (item) => html`
                       <li>
@@ -310,8 +322,8 @@ export class GfMarkerDiff extends LitElement {
         ${
           this.diff.remaining.length > 0
             ? html`
-                <h3>Remaining (${this.diff.remaining.length})</h3>
-                <ul>
+                <h2 class="section-heading">Remaining (${this.diff.remaining.length})</h2>
+                <ul class="diff-list">
                   ${this.diff.remaining.map(
                     (item) => html`
                       <li>

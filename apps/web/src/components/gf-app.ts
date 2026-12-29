@@ -1,8 +1,8 @@
 import { LitElement, css, html } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 import {
-  DOM_SNAPSHOT_COLLECTOR_SCRIPT,
   parseInternalsSession,
+  tryParseDomSnapshotJson,
   type RawLogFileInput,
   type RawLogEntry,
   type SessionModel,
@@ -20,7 +20,43 @@ import {
   type Severity,
 } from '@good-form/diagnostics';
 import type { FormListEntry } from './gf-form-list.js';
+import type { GfFixDrawer } from './gf-fix-drawer.js';
 import type { InspectFormDetail, SessionIssueItem } from './gf-issue-list.js';
+import type { SnapshotSubmitDetail, SnapshotSubmitResult } from './gf-snapshot-modal.js';
+import { SAMPLE_EXAMPLE_FILES } from '../sample-example.js';
+
+const SESSION_STORAGE_KEY = 'good-form:session:v1';
+
+type ViewMode = 'issues' | 'forms' | 'diff';
+
+interface PersistedSessionState {
+  rawFiles: RawLogFileInput[];
+  viewMode: ViewMode;
+  markerFilter: 'all' | number;
+  pageFilter: string;
+  showNoise: boolean;
+  selectedFormKey: string;
+  diffBeforeIndex: number;
+  diffAfterIndex: number;
+  dismissedWarnings: string[];
+}
+
+function isEmptyDomSnapshotFile(file: RawLogFileInput): boolean {
+  const parsed = tryParseDomSnapshotJson(file.html);
+  if (!parsed) return false;
+  return (
+    parsed.forms.length === 0 &&
+    (!parsed.unownedLabels || parsed.unownedLabels.length === 0) &&
+    (!parsed.devtoolsIssues || parsed.devtoolsIssues.length === 0)
+  );
+}
+
+function countDiagnosisFindings(diagnosis: SessionDiagnosis | undefined): number {
+  if (!diagnosis) return 0;
+  return (
+    diagnosis.totalFindings.error + diagnosis.totalFindings.warning + diagnosis.totalFindings.info
+  );
+}
 
 function severityRank(severity: Severity): number {
   if (severity === 'error') return 0;
@@ -59,6 +95,7 @@ export class GfApp extends LitElement {
       font-weight: 700;
       letter-spacing: -0.02em;
       font-family: var(--font-mono);
+      white-space: nowrap;
     }
 
     .brand-sub {
@@ -113,6 +150,16 @@ export class GfApp extends LitElement {
       padding: 24px;
     }
 
+    @media (max-width: 520px) {
+      .topbar {
+        padding: 10px 14px;
+      }
+
+      main {
+        padding: 14px;
+      }
+    }
+
     .landing {
       display: grid;
       grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
@@ -122,9 +169,13 @@ export class GfApp extends LitElement {
       margin: 24px auto 0;
     }
 
+    .landing > * {
+      min-width: 0;
+    }
+
     @media (max-width: 820px) {
       .landing {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
       }
     }
 
@@ -169,6 +220,118 @@ export class GfApp extends LitElement {
       border-radius: var(--radius-sm);
       font-size: 12px;
       color: var(--ink-muted);
+    }
+
+    .copy-url {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      vertical-align: baseline;
+    }
+
+    .copy-url code {
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 1px 5px;
+      font-size: 12px;
+    }
+
+    .copy-mini-btn {
+      background: var(--surface);
+      color: var(--ink-muted);
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      padding: 1px 6px;
+      font-size: 11px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .copy-mini-btn:hover {
+      background: var(--surface-subtle);
+      color: var(--ink);
+    }
+
+    .copy-mini-btn.copied {
+      background: var(--ok-bg);
+      color: var(--ok);
+      border-color: var(--ok-border);
+    }
+
+    .pm-tip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+      padding: 10px 14px;
+      border-radius: var(--radius-sm);
+      background: var(--info-bg);
+      border: 1px solid var(--info-border);
+      color: var(--ink);
+      font-size: 12.5px;
+    }
+
+    .pm-tip-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .session-warnings {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+
+    .session-warning {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 10px 14px;
+      border-radius: var(--radius-sm);
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-border);
+      color: var(--ink);
+      font-size: 12.5px;
+    }
+
+    .status-notice {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+      padding: 10px 14px;
+      border-radius: var(--radius-sm);
+      background: var(--ok-bg);
+      border: 1px solid var(--ok-border);
+      color: var(--ok);
+      font-size: 12.5px;
+    }
+
+    .dismiss-btn {
+      background: var(--surface);
+      color: var(--ink-muted);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      padding: 3px 9px;
+      font-size: 11px;
+      font-weight: 500;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .dismiss-btn:hover {
+      background: var(--surface-subtle);
+      color: var(--ink);
     }
 
     .toolbar {
@@ -233,9 +396,13 @@ export class GfApp extends LitElement {
       align-items: start;
     }
 
+    .workspace > * {
+      min-width: 0;
+    }
+
     @media (max-width: 900px) {
       .workspace {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
       }
     }
 
@@ -369,19 +536,136 @@ export class GfApp extends LitElement {
   @state() private diagnosis?: SessionDiagnosis;
   @state() private errorMessage = '';
   @state() private markerFilter: 'all' | number = 'all';
-  @state() private originFilter = 'all';
+  @state() private pageFilter = 'all';
   @state() private showNoise = false;
   @state() private selectedFormKey = '';
   @state() private selectedFieldKey = '';
   @state() private selectedFormFindingId = '';
-  @state() private viewMode: 'issues' | 'forms' | 'diff' = 'issues';
+  @state() private viewMode: ViewMode = 'issues';
   @state() private diffBeforeIndex = 0;
   @state() private diffAfterIndex = 1;
   @state() private copiedMd = false;
+  @state() private copiedUrl = '';
+  @state() private snapshotModalOpen = false;
+  @state() private snapshotResult: SnapshotSubmitResult | null = null;
+  @state() private statusNotice = '';
+  @state() private dismissedWarnings: string[] = [];
+  private statePersisted = true;
 
-  private loadFiles(incoming: RawLogFileInput[], append = false): void {
+  private readonly handleBeforeUnload = (e: BeforeUnloadEvent): void => {
+    if (this.diagnosis && !this.statePersisted) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  };
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    window.addEventListener('beforeunload', this.handleBeforeUnload);
+    this.restoreSessionState();
+  }
+
+  override disconnectedCallback(): void {
+    window.removeEventListener('beforeunload', this.handleBeforeUnload);
+    super.disconnectedCallback();
+  }
+
+  private persistSessionState(): void {
+    if (typeof sessionStorage === 'undefined') {
+      this.statePersisted = false;
+      return;
+    }
+    if (this.rawFiles.length === 0) {
+      try {
+        sessionStorage.removeItem(SESSION_STORAGE_KEY);
+      } catch {
+        // Ignore storage errors in restricted browsing contexts.
+      }
+      this.statePersisted = true;
+      return;
+    }
+    const payload: PersistedSessionState = {
+      rawFiles: this.rawFiles,
+      viewMode: this.viewMode,
+      markerFilter: this.markerFilter,
+      pageFilter: this.pageFilter,
+      showNoise: this.showNoise,
+      selectedFormKey: this.selectedFormKey,
+      diffBeforeIndex: this.diffBeforeIndex,
+      diffAfterIndex: this.diffAfterIndex,
+      dismissedWarnings: this.dismissedWarnings,
+    };
+    try {
+      sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(payload));
+      this.statePersisted = true;
+    } catch {
+      // Large exports can exceed sessionStorage quota; fall back to beforeunload warning.
+      this.statePersisted = false;
+    }
+  }
+
+  private restoreSessionState(): void {
+    if (typeof sessionStorage === 'undefined') return;
+    try {
+      const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
+      if (!raw) return;
+      const saved = JSON.parse(raw) as Partial<PersistedSessionState>;
+      if (!Array.isArray(saved.rawFiles) || saved.rawFiles.length === 0) return;
+
+      const session = parseInternalsSession(saved.rawFiles);
+      const diagnosis = diagnoseSession(session);
+      this.rawFiles = saved.rawFiles;
+      this.session = session;
+      this.diagnosis = diagnosis;
+      this.markerFilter =
+        saved.markerFilter === 'all' || typeof saved.markerFilter === 'number'
+          ? saved.markerFilter
+          : 'all';
+      this.pageFilter = typeof saved.pageFilter === 'string' ? saved.pageFilter : 'all';
+      this.showNoise = Boolean(saved.showNoise);
+      this.dismissedWarnings = Array.isArray(saved.dismissedWarnings)
+        ? saved.dismissedWarnings.filter((w): w is string => typeof w === 'string')
+        : [];
+      if (diagnosis.markers.length >= 2) {
+        this.diffBeforeIndex =
+          typeof saved.diffBeforeIndex === 'number'
+            ? saved.diffBeforeIndex
+            : diagnosis.markers[0]!.index;
+        this.diffAfterIndex =
+          typeof saved.diffAfterIndex === 'number'
+            ? saved.diffAfterIndex
+            : diagnosis.markers[diagnosis.markers.length - 1]!.index;
+      }
+      if (
+        saved.viewMode === 'forms' ||
+        (saved.viewMode === 'diff' && diagnosis.markers.length >= 2)
+      ) {
+        this.viewMode = saved.viewMode;
+      } else {
+        this.viewMode = 'issues';
+      }
+      this.selectedFormKey = typeof saved.selectedFormKey === 'string' ? saved.selectedFormKey : '';
+      this.ensureSelectedForm();
+      this.statePersisted = true;
+    } catch {
+      try {
+        sessionStorage.removeItem(SESSION_STORAGE_KEY);
+      } catch {
+        // Ignore storage errors.
+      }
+    }
+  }
+
+  private loadFiles(incoming: RawLogFileInput[], append = false): boolean {
     this.errorMessage = '';
-    const nextFiles = append ? [...this.rawFiles, ...incoming] : incoming;
+    const incomingHasValidDom = incoming.some(
+      (f) => tryParseDomSnapshotJson(f.html) !== null && !isEmptyDomSnapshotFile(f),
+    );
+    const baseFiles =
+      append && incomingHasValidDom
+        ? this.rawFiles.filter((f) => !isEmptyDomSnapshotFile(f))
+        : this.rawFiles;
+    const nextFiles = append ? [...baseFiles, ...incoming] : incoming;
     try {
       const session = parseInternalsSession(nextFiles);
       const diagnosis = diagnoseSession(session);
@@ -389,17 +673,24 @@ export class GfApp extends LitElement {
       this.session = session;
       this.diagnosis = diagnosis;
       this.markerFilter = 'all';
-      this.originFilter = 'all';
+      this.pageFilter = 'all';
       this.viewMode = 'issues';
       this.selectedFieldKey = '';
       this.selectedFormFindingId = '';
+      if (!append) {
+        this.dismissedWarnings = [];
+        this.statusNotice = '';
+      }
       if (diagnosis.markers.length >= 2) {
         this.diffBeforeIndex = diagnosis.markers[0]!.index;
         this.diffAfterIndex = diagnosis.markers[diagnosis.markers.length - 1]!.index;
       }
       this.ensureSelectedForm();
+      this.persistSessionState();
+      return true;
     } catch (err) {
       this.errorMessage = err instanceof Error ? err.message : String(err);
+      return false;
     }
   }
 
@@ -416,7 +707,7 @@ export class GfApp extends LitElement {
     for (const marker of this.getFilteredMarkers()) {
       for (const fd of marker.forms) {
         if (!this.showNoise && fd.isBackgroundNoise) continue;
-        if (this.originFilter !== 'all' && fd.form.origin !== this.originFilter) continue;
+        if (this.pageFilter !== 'all' && fd.pageLabel !== this.pageFilter) continue;
         entries.push({
           key: `${marker.index}::${fd.form.id}`,
           diagnosis: fd,
@@ -450,7 +741,8 @@ export class GfApp extends LitElement {
         items.push({
           formKey: entry.key,
           formName: entry.diagnosis.displayName,
-          origin: entry.diagnosis.form.origin,
+          pageLabel: entry.diagnosis.pageLabel,
+          pageTitle: entry.diagnosis.form.pageTitle,
           markerIndex,
           markerLabel,
           finding,
@@ -476,12 +768,12 @@ export class GfApp extends LitElement {
     return count;
   }
 
-  private getOrigins(): string[] {
+  private getPageLabels(): string[] {
     if (!this.diagnosis) return [];
     const set = new Set<string>();
     for (const m of this.diagnosis.markers) {
       for (const f of m.forms) {
-        if (f.form.origin && f.form.origin !== 'unknown') set.add(f.form.origin);
+        if (f.pageLabel) set.add(f.pageLabel);
       }
     }
     return Array.from(set).sort();
@@ -554,19 +846,81 @@ export class GfApp extends LitElement {
     this.session = undefined;
     this.diagnosis = undefined;
     this.errorMessage = '';
+    this.statusNotice = '';
+    this.dismissedWarnings = [];
+    this.snapshotResult = null;
     this.markerFilter = 'all';
+    this.pageFilter = 'all';
     this.selectedFormKey = '';
     this.selectedFieldKey = '';
     this.selectedFormFindingId = '';
+    this.persistSessionState();
+  }
+
+  private dismissWarning(warning: string): void {
+    if (!this.dismissedWarnings.includes(warning)) {
+      this.dismissedWarnings = [...this.dismissedWarnings, warning];
+      this.persistSessionState();
+    }
+  }
+
+  private onSnapshotSubmitted(detail: SnapshotSubmitDetail): void {
+    const hadSession = Boolean(this.diagnosis);
+    const beforeCount = countDiagnosisFindings(this.diagnosis);
+    const ok = this.loadFiles([detail.fileInput], hadSession);
+    if (!ok) {
+      this.snapshotResult = {
+        kind: 'error',
+        headline: 'Could not add DOM snapshot',
+        detail: this.errorMessage || 'Failed to parse the pasted DOM snapshot JSON.',
+      };
+      return;
+    }
+
+    const afterCount = countDiagnosisFindings(this.diagnosis);
+    const delta = afterCount - beforeCount;
+    const formPlural = detail.formCount === 1 ? 'form' : 'forms';
+    const fieldPlural = detail.fieldCount === 1 ? 'field' : 'fields';
+    const fromSuffix = detail.url ? ` from ${detail.url}` : '';
+    const findingsPlural = afterCount === 1 ? 'finding' : 'findings';
+
+    let deltaSummary = `Found ${afterCount} ${findingsPlural}.`;
+    if (hadSession) {
+      if (delta > 0) {
+        const deltaPlural = delta === 1 ? 'finding' : 'findings';
+        deltaSummary = `Added ${delta} new ${deltaPlural} (${afterCount} total).`;
+      } else {
+        deltaSummary = `No new findings added (${afterCount} total, matched against your existing log).`;
+      }
+    }
+
+    const summaryText = `Captured ${detail.formCount} ${formPlural} (${detail.fieldCount} ${fieldPlural})${fromSuffix}. ${deltaSummary}`;
+    const headline = hadSession ? 'DOM snapshot added to session' : 'DOM snapshot analysed';
+    this.snapshotResult = {
+      kind: 'success',
+      headline,
+      detail: summaryText,
+    };
+    this.statusNotice = `${headline}: ${summaryText}`;
   }
 
   private onAddFileChange(e: Event): void {
     const input = e.target as HTMLInputElement;
     const files = input.files;
     if (!files || files.length === 0) return;
+    const beforeCount = countDiagnosisFindings(this.diagnosis);
     void Promise.all(
       Array.from(files).map(async (f) => ({ fileName: f.name, html: await f.text() })),
-    ).then((loaded) => this.loadFiles(loaded, true));
+    ).then((loaded) => {
+      const ok = this.loadFiles(loaded, true);
+      if (ok) {
+        const afterCount = countDiagnosisFindings(this.diagnosis);
+        const delta = afterCount - beforeCount;
+        const names = loaded.map((f) => f.fileName).join(', ');
+        const deltaPart = delta > 0 ? `+${delta} new` : '0 new';
+        this.statusNotice = `Added ${names} (${deltaPart}, ${afterCount} total findings).`;
+      }
+    });
     input.value = '';
   }
 
@@ -583,9 +937,105 @@ export class GfApp extends LitElement {
     return openIdx >= 0 ? trimmed.slice(0, openIdx).trimEnd() : trimmed;
   }
 
+  private async copyTextUrl(url: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(url);
+      this.copiedUrl = url;
+      setTimeout(() => {
+        if (this.copiedUrl === url) this.copiedUrl = '';
+      }, 1600);
+    } catch {
+      // Clipboard may be unavailable in restricted contexts.
+    }
+  }
+
+  private renderCopyableChromeUrl(url: string) {
+    const isCopied = this.copiedUrl === url;
+    return html`
+      <span class="copy-url">
+        <code>${url}</code>
+        <button
+          type="button"
+          class="copy-mini-btn ${isCopied ? 'copied' : ''}"
+          aria-label=${`Copy ${url}`}
+          @click=${() => this.copyTextUrl(url)}
+        >
+          ${isCopied ? 'Copied' : 'Copy'}
+        </button>
+      </span>
+    `;
+  }
+
+  private looksLikePasswordForm(fd: FormDiagnosis): boolean {
+    if (fd.form.pmParsingOutput) return true;
+    const formNameText = fd.form.formName ?? '';
+    if (/\b(login|sign[\s_-]*in|sign[\s_-]*up|password|auth)\b/i.test(formNameText)) {
+      return true;
+    }
+    return fd.form.fields.some((f) => {
+      if (f.inputType === 'password') return true;
+      if (
+        f.autocompleteAttr &&
+        /\b(current-password|new-password|username)\b/i.test(f.autocompleteAttr)
+      ) {
+        return true;
+      }
+      return /\bpassword\b/i.test(`${f.name} ${f.label}`);
+    });
+  }
+
+  private renderPasswordLogTip(diagnosis: SessionDiagnosis, forms: FormDiagnosis[]) {
+    if (
+      !diagnosis.metadata.sources.includes('autofill-internals') ||
+      diagnosis.metadata.sources.includes('password-manager-internals')
+    ) {
+      return null;
+    }
+    if (!forms.some((f) => this.looksLikePasswordForm(f))) return null;
+    return html`
+      <div class="pm-tip" role="note">
+        <span>
+          <strong>Sign-in / password tip:</strong> Pair a
+          ${this.renderCopyableChromeUrl('chrome://password-manager-internals')} log to see how
+          Chrome Password Manager matched the username and password fields and whether saving was
+          offered.
+        </span>
+        <div class="pm-tip-actions">
+          <button
+            type="button"
+            class="btn"
+            @click=${() => this.renderRoot.querySelector<HTMLInputElement>('#add-file-input')?.click()}
+          >
+            + Add log file
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  private revealFixDrawer(): void {
+    void this.updateComplete.then(async () => {
+      const drawer = this.renderRoot.querySelector<GfFixDrawer>('gf-fix-drawer');
+      if (!drawer) return;
+      await drawer.updateComplete;
+      drawer.focusAndReveal();
+    });
+  }
+
   private renderTopActions(diagnosis: SessionDiagnosis | undefined) {
     if (!diagnosis) {
-      return html`<span class="meta-chip">100% client-side · PII-scrubbed exports</span>`;
+      return html`
+        <span class="meta-chip">100% local · nothing uploaded</span>
+        <button
+          type="button"
+          class="btn"
+          @click=${() => {
+            this.snapshotModalOpen = true;
+          }}
+        >
+          DOM snapshot…
+        </button>
+      `;
     }
     const versionBadge = diagnosis.metadata.chromeVersion
       ? html`<span class="meta-chip"
@@ -601,6 +1051,7 @@ export class GfApp extends LitElement {
       <span class="meta-chip">${sourcesLabel}</span>
       <input
         id="add-file-input"
+        name="add-file-input"
         type="file"
         accept=".html,.htm,.json,text/html,application/json"
         multiple
@@ -609,9 +1060,18 @@ export class GfApp extends LitElement {
       <button
         type="button"
         class="btn"
+        @click=${() => {
+          this.snapshotModalOpen = true;
+        }}
+      >
+        + DOM snapshot
+      </button>
+      <button
+        type="button"
+        class="btn"
         @click=${() => this.renderRoot.querySelector<HTMLInputElement>('#add-file-input')?.click()}
       >
-        + Add paired file
+        + Add log file
       </button>
       <button type="button" class="btn" @click=${this.copyMarkdown}>
         ${this.copiedMd ? 'Copied Markdown' : 'Copy Markdown'}
@@ -632,13 +1092,14 @@ export class GfApp extends LitElement {
           <ol class="steps">
             <li>
               <strong>Open the internals tab first</strong> in a normal Chrome window:
-              <code>chrome://autofill-internals</code> (addresses, cards, OTPs) or
-              <code>chrome://password-manager-internals</code> (passwords). Keep
-              <em>Display PII</em> unchecked.
+              ${this.renderCopyableChromeUrl('chrome://autofill-internals')} (addresses, cards,
+              OTPs) or ${this.renderCopyableChromeUrl('chrome://password-manager-internals')}
+              (passwords). Keep <em>Display PII</em> unchecked.
             </li>
             <li>
               <strong>Use your form in another tab</strong>: open the page, trigger autofill (or
-              tick <em>Show test addresses</em> in DevTools → Autofill), and submit.
+              open Chrome DevTools → <em>More tools (⋮)</em> → <em>Autofill</em> → tick
+              <em>Show test addresses</em>), and submit.
             </li>
             <li>
               <strong>Click Download Log</strong> and drop the <code>.html</code> file here to see
@@ -646,26 +1107,27 @@ export class GfApp extends LitElement {
             </li>
           </ol>
           <div class="guide-note">
-            To also catch unlinked <code>&lt;label&gt;</code>s and missing <code>name</code>
-            attributes, copy the
+            Need to check broken <code>&lt;label&gt;</code>s, missing <code>name</code> attributes,
+            or SPA modals? Open the
             <button
               type="button"
               class="btn"
               style="margin: 0 4px; padding: 2px 8px; font-size: 11px;"
               @click=${() => {
-                void navigator.clipboard?.writeText(`copy(${DOM_SNAPSHOT_COLLECTOR_SCRIPT})`);
+                this.snapshotModalOpen = true;
               }}
             >
-              DOM snapshot snippet
+              DOM snapshot modal
             </button>
-            and run it in DevTools Console on your form page, then paste the JSON here. (Optional:
-            use <em>Add Marker</em> in Chrome if you want to filter or compare multiple runs.)
+            to inspect, copy, and paste a live DOM snapshot on its own or paired with a log.
+            (Optional: use <em>Add Marker</em> in Chrome to filter or compare multiple runs.)
           </div>
         </div>
 
         <gf-drop-zone
           .errorMessage=${this.errorMessage}
           @logs-loaded=${(e: CustomEvent<RawLogFileInput[]>) => this.loadFiles(e.detail)}
+          @load-sample=${() => this.loadFiles(SAMPLE_EXAMPLE_FILES)}
         ></gf-drop-zone>
       </section>
     `;
@@ -675,6 +1137,7 @@ export class GfApp extends LitElement {
     const val = (e.target as HTMLSelectElement).value;
     this.markerFilter = val === 'all' ? 'all' : Number(val);
     this.ensureSelectedForm();
+    this.persistSessionState();
   }
 
   private renderInspectFilters(diagnosis: SessionDiagnosis) {
@@ -685,7 +1148,12 @@ export class GfApp extends LitElement {
         ? html`
             <label>
               Marker:
-              <select .value=${String(this.markerFilter)} @change=${this.onMarkerFilterChange}>
+              <select
+                id="marker-filter"
+                name="marker-filter"
+                .value=${String(this.markerFilter)}
+                @change=${this.onMarkerFilterChange}
+              >
                 <option value="all">All markers</option>
                 ${diagnosis.markers.map(
                   (m) => html`<option value=${String(m.index)}>${m.label}</option>`,
@@ -695,21 +1163,24 @@ export class GfApp extends LitElement {
           `
         : null;
 
-    const origins = this.getOrigins();
-    const originSelector =
-      origins.length > 1
+    const pageLabels = this.getPageLabels();
+    const pageSelector =
+      pageLabels.length > 1
         ? html`
             <label>
-              Origin:
+              Page / file:
               <select
-                .value=${this.originFilter}
+                id="page-filter"
+                name="page-filter"
+                .value=${this.pageFilter}
                 @change=${(e: Event) => {
-                  this.originFilter = (e.target as HTMLSelectElement).value;
+                  this.pageFilter = (e.target as HTMLSelectElement).value;
                   this.ensureSelectedForm();
+                  this.persistSessionState();
                 }}
               >
-                <option value="all">All origins</option>
-                ${origins.map((o) => html`<option value=${o}>${o}</option>`)}
+                <option value="all">${`All pages (${pageLabels.length})`}</option>
+                ${pageLabels.map((p) => html`<option value=${p}>${p}</option>`)}
               </select>
             </label>
           `
@@ -721,11 +1192,14 @@ export class GfApp extends LitElement {
         ? html`
             <label>
               <input
+                id="show-noise-toggle"
+                name="show-noise-toggle"
                 type="checkbox"
                 .checked=${this.showNoise}
                 @change=${(e: Event) => {
                   this.showNoise = (e.target as HTMLInputElement).checked;
                   this.ensureSelectedForm();
+                  this.persistSessionState();
                 }}
               />
               Show ignored / empty forms (${hiddenNoiseCount})
@@ -733,19 +1207,49 @@ export class GfApp extends LitElement {
           `
         : null;
 
-    return html` <div class="filters">${markerSelector} ${originSelector} ${noiseToggle}</div> `;
+    return html` <div class="filters">${markerSelector} ${pageSelector} ${noiseToggle}</div> `;
+  }
+
+  private onTabListKeyDown(e: KeyboardEvent, hasDiff: boolean): void {
+    const order: ViewMode[] = hasDiff ? ['issues', 'forms', 'diff'] : ['issues', 'forms'];
+    let nextIdx: number;
+    const currentIdx = Math.max(0, order.indexOf(this.viewMode));
+    if (e.key === 'ArrowRight') nextIdx = (currentIdx + 1) % order.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (currentIdx - 1 + order.length) % order.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = order.length - 1;
+    else return;
+
+    e.preventDefault();
+    const nextMode = order.at(nextIdx);
+    if (!nextMode) return;
+    this.viewMode = nextMode;
+    if (nextMode === 'forms') this.ensureSelectedForm();
+    this.persistSessionState();
+    void this.updateComplete.then(() => {
+      this.renderRoot.querySelector<HTMLButtonElement>(`#tab-${nextMode}`)?.focus();
+    });
   }
 
   private renderToolbar(diagnosis: SessionDiagnosis, issueCount: number, formCount: number) {
     const hasDiff = diagnosis.markers.length >= 2;
-    const compareBtnClass = this.viewMode === 'diff' ? 'pill-btn active' : 'pill-btn';
+    const isDiffTab = this.viewMode === 'diff';
+    const compareBtnClass = isDiffTab ? 'pill-btn active' : 'pill-btn';
+    const diffAriaSelected = isDiffTab ? 'true' : 'false';
+    const diffTabIndex = isDiffTab ? '0' : '-1';
     const compareBtn = hasDiff
       ? html`
           <button
+            id="tab-diff"
             type="button"
+            role="tab"
+            aria-selected=${diffAriaSelected}
+            aria-controls="panel-diff"
+            tabindex=${diffTabIndex}
             class=${compareBtnClass}
             @click=${() => {
               this.viewMode = 'diff';
+              this.persistSessionState();
             }}
           >
             Compare markers
@@ -755,26 +1259,39 @@ export class GfApp extends LitElement {
 
     return html`
       <div class="toolbar">
-        <div class="marker-pills" role="tablist" aria-label="Diagnosis views">
+        <div
+          class="marker-pills"
+          role="tablist"
+          aria-label="Diagnosis views"
+          @keydown=${(e: KeyboardEvent) => this.onTabListKeyDown(e, hasDiff)}
+        >
           <button
+            id="tab-issues"
             type="button"
             role="tab"
             aria-selected=${this.viewMode === 'issues' ? 'true' : 'false'}
+            aria-controls="panel-issues"
+            tabindex=${this.viewMode === 'issues' ? '0' : '-1'}
             class="pill-btn ${this.viewMode === 'issues' ? 'active' : ''}"
             @click=${() => {
               this.viewMode = 'issues';
+              this.persistSessionState();
             }}
           >
             All issues (${issueCount})
           </button>
           <button
+            id="tab-forms"
             type="button"
             role="tab"
             aria-selected=${this.viewMode === 'forms' ? 'true' : 'false'}
+            aria-controls="panel-forms"
+            tabindex=${this.viewMode === 'forms' ? '0' : '-1'}
             class="pill-btn ${this.viewMode === 'forms' ? 'active' : ''}"
             @click=${() => {
               this.viewMode = 'forms';
               this.ensureSelectedForm();
+              this.persistSessionState();
             }}
           >
             By form (${formCount})
@@ -806,11 +1323,13 @@ export class GfApp extends LitElement {
     const heading = selectedFieldRow
       ? selectedFieldRow.field.label || selectedFieldRow.field.name || 'Selected field'
       : selectedFormFinding!.title;
+    const rawSection = selectedFieldRow?.field.section;
+    const readableSection = rawSection && !/_\d+_\d+$/.test(rawSection) ? rawSection : undefined;
     const subheading = selectedFieldRow
       ? [
           selectedFieldRow.field.name ? `name="${selectedFieldRow.field.name}"` : null,
           selectedFieldRow.field.inputType ? `type="${selectedFieldRow.field.inputType}"` : null,
-          selectedFieldRow.field.section ? `section="${selectedFieldRow.field.section}"` : null,
+          readableSection ? `section="${readableSection}"` : null,
         ]
           .filter(Boolean)
           .join(' · ')
@@ -831,7 +1350,7 @@ export class GfApp extends LitElement {
     `;
   }
 
-  private renderSelectedForm(selectedForm: FormDiagnosis | undefined) {
+  private renderSelectedForm(diagnosis: SessionDiagnosis, selectedForm: FormDiagnosis | undefined) {
     if (!selectedForm) {
       return html`<div class="detail-head">Select a form on the left to inspect it.</div>`;
     }
@@ -853,6 +1372,7 @@ export class GfApp extends LitElement {
                     @click=${() => {
                       this.selectedFieldKey = '';
                       this.selectedFormFindingId = f.id;
+                      this.revealFixDrawer();
                     }}
                   >
                     <span><strong>${f.severity.toUpperCase()}:</strong> ${f.title}</span>
@@ -864,11 +1384,15 @@ export class GfApp extends LitElement {
           `
         : null;
 
+    const detailLocation = selectedForm.form.pageTitle
+      ? `${selectedForm.pageLabel} · ${selectedForm.form.pageTitle}`
+      : selectedForm.pageLabel;
+
     return html`
       <div class="detail-head">
         <div class="detail-title-row">
           <h2>${selectedForm.displayName}</h2>
-          <span class="detail-origin">${selectedForm.form.origin}</span>
+          <span class="detail-origin">${detailLocation}</span>
         </div>
         <div class="lifecycle">
           ${selectedForm.stages.map(
@@ -882,7 +1406,7 @@ export class GfApp extends LitElement {
         </div>
       </div>
 
-      ${formWideSection}
+      ${this.renderPasswordLogTip(diagnosis, [selectedForm])} ${formWideSection}
 
       <p class="section-label">
         Fields (${fieldRows.length}) · click any row for root cause &amp; fix
@@ -893,6 +1417,7 @@ export class GfApp extends LitElement {
         @select-field=${(e: CustomEvent<string>) => {
           this.selectedFormFindingId = '';
           this.selectedFieldKey = e.detail;
+          this.revealFixDrawer();
         }}
       ></gf-field-table>
 
@@ -905,6 +1430,10 @@ export class GfApp extends LitElement {
     this.selectedFormKey = detail.formKey;
     this.selectedFieldKey = detail.fieldKey ?? '';
     this.selectedFormFindingId = detail.findingId ?? '';
+    this.persistSessionState();
+    if (detail.fieldKey || detail.findingId) {
+      this.revealFixDrawer();
+    }
   }
 
   private renderDiagnosisBody(
@@ -914,54 +1443,67 @@ export class GfApp extends LitElement {
   ) {
     if (this.viewMode === 'diff') {
       return html`
-        <gf-marker-diff
-          .markers=${diagnosis.markers}
-          .beforeIndex=${this.diffBeforeIndex}
-          .afterIndex=${this.diffAfterIndex}
-          .diff=${this.computeActiveDiff()}
-          @diff-markers-change=${(e: CustomEvent<{ before: number; after: number }>) => {
-            this.diffBeforeIndex = e.detail.before;
-            this.diffAfterIndex = e.detail.after;
-          }}
-        ></gf-marker-diff>
+        <div role="tabpanel" id="panel-diff" aria-labelledby="tab-diff">
+          <gf-marker-diff
+            .markers=${diagnosis.markers}
+            .beforeIndex=${this.diffBeforeIndex}
+            .afterIndex=${this.diffAfterIndex}
+            .diff=${this.computeActiveDiff()}
+            @diff-markers-change=${(e: CustomEvent<{ before: number; after: number }>) => {
+              this.diffBeforeIndex = e.detail.before;
+              this.diffAfterIndex = e.detail.after;
+              this.persistSessionState();
+            }}
+          ></gf-marker-diff>
+        </div>
       `;
     }
 
     if (this.viewMode === 'issues') {
       return html`
-        <gf-issue-list
-          .items=${issueItems}
-          .showMarkerBadge=${diagnosis.markers.length > 1 && this.markerFilter === 'all'}
-          .totalForms=${formEntries.length}
-          @inspect-form=${(e: CustomEvent<InspectFormDetail>) => this.onInspectForm(e.detail)}
-          @browse-forms=${() => {
-            this.viewMode = 'forms';
-            this.ensureSelectedForm();
-          }}
-        ></gf-issue-list>
+        <div role="tabpanel" id="panel-issues" aria-labelledby="tab-issues">
+          ${this.renderPasswordLogTip(
+            diagnosis,
+            formEntries.map((e) => e.diagnosis),
+          )}
+          <gf-issue-list
+            .items=${issueItems}
+            .showMarkerBadge=${diagnosis.markers.length > 1 && this.markerFilter === 'all'}
+            .totalForms=${formEntries.length}
+            @inspect-form=${(e: CustomEvent<InspectFormDetail>) => this.onInspectForm(e.detail)}
+            @browse-forms=${() => {
+              this.viewMode = 'forms';
+              this.ensureSelectedForm();
+              this.persistSessionState();
+            }}
+          ></gf-issue-list>
+        </div>
       `;
     }
 
     const selectedEntry = formEntries.find((entry) => entry.key === this.selectedFormKey);
 
     return html`
-      <div class="workspace">
-        <aside>
-          <p class="section-label">Forms (${formEntries.length})</p>
-          <gf-form-list
-            .forms=${formEntries}
-            .selectedFormKey=${this.selectedFormKey}
-            @select-form=${(e: CustomEvent<string>) => {
-              this.selectedFormKey = e.detail;
-              this.selectedFieldKey = '';
-              this.selectedFormFindingId = '';
-            }}
-          ></gf-form-list>
-        </aside>
+      <div role="tabpanel" id="panel-forms" aria-labelledby="tab-forms">
+        <div class="workspace">
+          <aside>
+            <p class="section-label">Forms (${formEntries.length})</p>
+            <gf-form-list
+              .forms=${formEntries}
+              .selectedFormKey=${this.selectedFormKey}
+              @select-form=${(e: CustomEvent<string>) => {
+                this.selectedFormKey = e.detail;
+                this.selectedFieldKey = '';
+                this.selectedFormFindingId = '';
+                this.persistSessionState();
+              }}
+            ></gf-form-list>
+          </aside>
 
-        <section aria-label="Form diagnosis">
-          ${this.renderSelectedForm(selectedEntry?.diagnosis)}
-        </section>
+          <section aria-label="Form diagnosis">
+            ${this.renderSelectedForm(diagnosis, selectedEntry?.diagnosis)}
+          </section>
+        </div>
       </div>
     `;
   }
@@ -970,9 +1512,49 @@ export class GfApp extends LitElement {
     if (!diagnosis) return this.renderLanding();
     const formEntries = this.getActiveFormEntries();
     const issueItems = this.getActiveIssueItems(formEntries);
+    const visibleWarnings = diagnosis.warnings.filter((w) => !this.dismissedWarnings.includes(w));
+    const statusBanner = this.statusNotice
+      ? html`
+          <div class="status-notice" role="status">
+            <span>${this.statusNotice}</span>
+            <button
+              type="button"
+              class="dismiss-btn"
+              aria-label="Dismiss status message"
+              @click=${() => {
+                this.statusNotice = '';
+              }}
+            >
+              Dismiss
+            </button>
+          </div>
+        `
+      : null;
+    const warningsBanner =
+      visibleWarnings.length > 0
+        ? html`
+            <div class="session-warnings" role="status">
+              ${visibleWarnings.map(
+                (w) => html`
+                  <div class="session-warning">
+                    <span><strong>Warning:</strong> ${w}</span>
+                    <button
+                      type="button"
+                      class="dismiss-btn"
+                      aria-label="Dismiss warning"
+                      @click=${() => this.dismissWarning(w)}
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                `,
+              )}
+            </div>
+          `
+        : null;
     return html`
-      ${this.renderToolbar(diagnosis, issueItems.length, formEntries.length)}
-      ${this.renderDiagnosisBody(diagnosis, formEntries, issueItems)}
+      ${this.renderToolbar(diagnosis, issueItems.length, formEntries.length)} ${statusBanner}
+      ${warningsBanner} ${this.renderDiagnosisBody(diagnosis, formEntries, issueItems)}
     `;
   }
 
@@ -996,6 +1578,21 @@ export class GfApp extends LitElement {
       </header>
 
       <main>${this.renderMain(diagnosis)}</main>
+
+      <gf-snapshot-modal
+        .open=${this.snapshotModalOpen}
+        .hasActiveSession=${Boolean(diagnosis)}
+        .result=${this.snapshotResult}
+        @close-modal=${() => {
+          this.snapshotModalOpen = false;
+          this.snapshotResult = null;
+        }}
+        @clear-result=${() => {
+          this.snapshotResult = null;
+        }}
+        @snapshot-submitted=${(e: CustomEvent<SnapshotSubmitDetail>) =>
+          this.onSnapshotSubmitted(e.detail)}
+      ></gf-snapshot-modal>
     `;
   }
 }

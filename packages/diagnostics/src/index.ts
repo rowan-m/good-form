@@ -2,6 +2,7 @@ export * from './types.js';
 export {
   buildFieldDisplaySummaries,
   diagnoseSession,
+  filterDiagnosis,
   inferExpectedAutocompleteFromDom,
   isBackgroundNoiseForm,
   isUnstableGeneratedId,

@@ -7,9 +7,11 @@ export class GfFieldTable extends LitElement {
   static readonly styles = css`
     :host {
       display: block;
+      min-width: 0;
     }
 
     .table-wrap {
+      max-width: 100%;
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: var(--radius-md);
@@ -74,6 +76,16 @@ export class GfFieldTable extends LitElement {
     .mono {
       font-family: var(--font-mono);
       font-size: 12px;
+    }
+
+    .guess-primary {
+      font-size: 13px;
+      color: var(--ink);
+    }
+
+    .guess-muted {
+      font-size: 12px;
+      color: var(--ink-muted);
     }
 
     .pill {
@@ -174,15 +186,15 @@ export class GfFieldTable extends LitElement {
         <table>
           <thead>
             <tr>
-              <th>Field</th>
-              <th>HTML hint</th>
-              <th>Chrome guess</th>
-              <th>Fill outcome</th>
-              <th>Issues</th>
+              <th scope="col">Field</th>
+              <th scope="col">HTML hint</th>
+              <th scope="col">Chrome guess</th>
+              <th scope="col">Fill outcome</th>
+              <th scope="col">Issues</th>
             </tr>
           </thead>
           <tbody>
-            ${this.rows.map((row) => {
+            ${this.rows.map((row, idx) => {
               const selected = row.field.key === this.selectedFieldKey;
               const primaryLabel =
                 row.field.label || row.field.name || `Field ${row.field.fieldIndex ?? ''}`;
@@ -202,7 +214,13 @@ export class GfFieldTable extends LitElement {
 
               let hintPillClass = 'pill-none';
               if (row.htmlHintOk) hintPillClass = 'pill-ok';
-              else if (row.htmlHintLabel !== 'None') hintPillClass = 'pill-err';
+              else if (row.htmlHintLabel !== 'None' && row.htmlHintLabel !== 'None logged') {
+                hintPillClass = 'pill-err';
+              }
+
+              const isMutedGuess =
+                row.chromeGuessLabel === 'DOM only (no Chrome log)' ||
+                row.chromeGuessLabel === 'Unclassified';
 
               const issueBadges =
                 row.findings.length === 0
@@ -232,11 +250,22 @@ export class GfFieldTable extends LitElement {
                 <tr
                   class=${selected ? 'selected' : ''}
                   tabindex="0"
+                  aria-selected=${selected ? 'true' : 'false'}
                   @click=${() => this.selectField(row.field.key)}
                   @keydown=${(e: KeyboardEvent) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
                       this.selectField(row.field.key);
+                    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      const trs = Array.from(
+                        this.renderRoot.querySelectorAll<HTMLTableRowElement>('tbody tr'),
+                      );
+                      const nextIdx =
+                        e.key === 'ArrowDown'
+                          ? Math.min(trs.length - 1, idx + 1)
+                          : Math.max(0, idx - 1);
+                      trs.at(nextIdx)?.focus();
                     }
                   }}
                 >
@@ -249,10 +278,17 @@ export class GfFieldTable extends LitElement {
                     }
                   </td>
                   <td>
-                    <span class="mono pill ${hintPillClass}"> ${row.htmlHintLabel} </span>
+                    <span class="mono pill ${hintPillClass}">${row.htmlHintLabel}</span>
                   </td>
                   <td>
-                    <span class="mono">${row.chromeGuessLabel}</span>
+                    <div class=${isMutedGuess ? 'guess-muted' : 'guess-primary'}>
+                      ${row.chromeGuessLabel}
+                    </div>
+                    ${
+                      row.chromeGuessRaw
+                        ? html`<div class="field-sub">${row.chromeGuessRaw}</div>`
+                        : null
+                    }
                   </td>
                   <td>
                     <span class="pill ${this.pillClass(row.fillOutcomeState)}">

@@ -1,37 +1,79 @@
-import { buildFieldDisplaySummaries } from './rules.js';
-import type { MarkerDiff, SessionDiagnosis } from './types.js';
+import { buildFieldDisplaySummaries, filterDiagnosis } from './rules.js';
+import type { DiagnosisFilterOptions, Finding, MarkerDiff, SessionDiagnosis } from './types.js';
 
-export interface FormatMarkdownOptions {
-  includeNoise?: boolean;
-  markerIndex?: number;
+export interface FormatMarkdownOptions extends DiagnosisFilterOptions {
   diff?: MarkerDiff;
+}
+
+function formatFindingBlock(finding: Finding): string[] {
+  const out: string[] = [];
+  let ownerTag = 'Check';
+  if (finding.owner === 'site') ownerTag = 'Site fix';
+  else if (finding.owner === 'browser') ownerTag = 'Browser behaviour';
+
+  out.push(`- **[${finding.severity.toUpperCase()} · ${ownerTag}] ${finding.title}**`);
+  out.push(`  ${finding.explanation}`);
+  if (finding.selector || finding.line !== undefined) {
+    const locParts: string[] = [];
+    if (finding.selector) locParts.push(`\`${finding.selector}\``);
+    if (finding.line !== undefined) locParts.push(`line ${finding.line}`);
+    out.push(`  Target: ${locParts.join(' · ')}`);
+  }
+  if (finding.fixSnippet) {
+    const trimmedSnippet = finding.fixSnippet.trimStart();
+    const fenceLang =
+      trimmedSnippet.startsWith('//') ||
+      trimmedSnippet.startsWith('form.') ||
+      trimmedSnippet.startsWith('input.')
+        ? 'js'
+        : 'html';
+    out.push(`  \`\`\`${fenceLang}`);
+    for (const sl of finding.fixSnippet.split('\n')) {
+      out.push(`  ${sl}`);
+    }
+    out.push('  ```');
+  }
+  out.push(`  Docs: ${finding.docUrl}`);
+  return out;
 }
 
 export function formatDiagnosisMarkdown(
   diagnosis: SessionDiagnosis,
   options: FormatMarkdownOptions = {},
 ): string {
+  const effective = filterDiagnosis(diagnosis, {
+    markerIndex: options.markerIndex,
+    includeNoise: options.includeNoise,
+    severities: options.severities,
+    owners: options.owners,
+  });
+
   const lines: string[] = [];
   lines.push('# Chrome Autofill Diagnostic Summary');
   lines.push('');
 
   const metaParts: string[] = [];
-  if (diagnosis.metadata.chromeVersion) {
-    metaParts.push(`Chrome ${diagnosis.metadata.chromeVersion}`);
+  if (effective.metadata.chromeVersion) {
+    metaParts.push(`Chrome ${effective.metadata.chromeVersion}`);
   }
-  if (diagnosis.metadata.appLocale) {
-    metaParts.push(`Locale: ${diagnosis.metadata.appLocale}`);
+  if (effective.metadata.appLocale) {
+    metaParts.push(`Locale: ${effective.metadata.appLocale}`);
   }
-  if (diagnosis.metadata.sources.length > 0) {
-    metaParts.push(`Logs: ${diagnosis.metadata.sources.join(', ')}`);
+  if (effective.metadata.sources.length > 0) {
+    metaParts.push(`Logs: ${effective.metadata.sources.join(', ')}`);
   }
   if (metaParts.length > 0) {
     lines.push(metaParts.join(' | '));
     lines.push('');
   }
 
+  for (const warning of effective.warnings) {
+    lines.push(`> **Warning:** ${warning}`);
+    lines.push('');
+  }
+
   lines.push(
-    `**Findings:** ${diagnosis.totalFindings.error} error(s), ${diagnosis.totalFindings.warning} warning(s), ${diagnosis.totalFindings.info} info`,
+    `**Findings:** ${effective.totalFindings.error} error(s), ${effective.totalFindings.warning} warning(s), ${effective.totalFindings.info} info`,
   );
   lines.push('');
 
@@ -58,23 +100,15 @@ export function formatDiagnosisMarkdown(
     lines.push('');
   }
 
-  const targetMarkers =
-    options.markerIndex !== undefined
-      ? diagnosis.markers.filter((m) => m.index === options.markerIndex)
-      : diagnosis.markers;
-
-  for (const marker of targetMarkers) {
-    const visibleForms = options.includeNoise
-      ? marker.forms
-      : marker.forms.filter((f) => !f.isBackgroundNoise);
-    if (visibleForms.length === 0) continue;
+  for (const marker of effective.markers) {
+    if (marker.forms.length === 0) continue;
 
     lines.push(`## ${marker.label}`);
     lines.push('');
 
-    for (const fd of visibleForms) {
+    for (const fd of marker.forms) {
       const stageStrip = fd.stages.map((s) => `${s.label}: ${s.detail}`).join(' | ');
-      lines.push(`### ${fd.displayName} (${fd.form.origin})`);
+      lines.push(`### ${fd.displayName} (${fd.pageLabel})`);
       lines.push(`_${stageStrip}_`);
       lines.push('');
 
@@ -83,19 +117,7 @@ export function formatDiagnosisMarkdown(
         lines.push('');
       } else {
         for (const finding of fd.findings) {
-          let ownerTag = 'Check';
-          if (finding.owner === 'site') ownerTag = 'Site fix';
-          else if (finding.owner === 'browser') ownerTag = 'Browser behaviour';
-          lines.push(`- **[${finding.severity.toUpperCase()} · ${ownerTag}] ${finding.title}**`);
-          lines.push(`  ${finding.explanation}`);
-          if (finding.fixSnippet) {
-            lines.push('  ```html');
-            for (const sl of finding.fixSnippet.split('\n')) {
-              lines.push(`  ${sl}`);
-            }
-            lines.push('  ```');
-          }
-          lines.push(`  Docs: ${finding.docUrl}`);
+          lines.push(...formatFindingBlock(finding));
         }
         lines.push('');
       }

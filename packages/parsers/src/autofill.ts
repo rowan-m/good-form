@@ -80,6 +80,10 @@ function parseFieldTable(fieldTable: Element, fieldIndex: number, rawLogId: stri
   }
 
   const ids = parseIdentifiers(kv.get('identifiers') ?? '');
+  if (!ids.hostOrigin) {
+    const rawOrigin = kv.get('origin');
+    if (rawOrigin) ids.hostOrigin = extractOrigin(rawOrigin);
+  }
   const sig = normalizeSignature(kv.get('signature'));
   const typeText = kv.get('type') ?? '';
   const parsedTypes = parseTypeSummary(typeText);
@@ -142,13 +146,17 @@ interface ParsedFormDiv {
   formRendererId?: string;
   hostFrame?: string;
   origin: string;
+  pageUrl?: string;
   actionUrl?: string;
   mayRunAutofillAi?: boolean;
   fields: FieldRecord[];
 }
 
 function parseFormDiv(formDiv: Element, rawLogId: string): ParsedFormDiv | null {
-  const table = Array.from(formDiv.children).find((c) => c.tagName.toLowerCase() === 'table');
+  const table =
+    formDiv.tagName.toLowerCase() === 'table'
+      ? formDiv
+      : Array.from(formDiv.children).find((c) => c.tagName.toLowerCase() === 'table');
   if (!table) return null;
 
   let formSignature: string | undefined;
@@ -158,6 +166,7 @@ function parseFormDiv(formDiv: Element, rawLogId: string): ParsedFormDiv | null 
   let formRendererId: string | undefined;
   let hostFrame: string | undefined;
   let origin = 'unknown';
+  let pageUrl: string | undefined;
   let actionUrl: string | undefined;
   let mayRunAutofillAi: boolean | undefined;
   const fields: FieldRecord[] = [];
@@ -169,8 +178,8 @@ function parseFormDiv(formDiv: Element, rawLogId: string): ParsedFormDiv | null 
     const keyLower = key.toLowerCase();
     const valCell = cells[1]!;
 
-    const fieldMatch = key.match(/^Field\s+(\d+)$/i);
-    if (fieldMatch?.[1]) {
+    const isFieldRow = keyLower === 'field' || /^field \d+$/.test(keyLower);
+    if (isFieldRow) {
       let nestedTable: Element | null = valCell.querySelector('table');
       // FormSubmissionDetected wraps field tables in <table><table>...</table></table>.
       while (nestedTable && getDirectRows(nestedTable).length === 0) {
@@ -181,7 +190,8 @@ function parseFormDiv(formDiv: Element, rawLogId: string): ParsedFormDiv | null 
         nestedTable = inner;
       }
       if (nestedTable && getDirectRows(nestedTable).length > 0) {
-        fields.push(parseFieldTable(nestedTable, Number(fieldMatch[1]), rawLogId));
+        const idx = keyLower === 'field' ? fields.length : Number(keyLower.slice(6));
+        fields.push(parseFieldTable(nestedTable, idx, rawLogId));
       }
       continue;
     }
@@ -208,6 +218,7 @@ function parseFormDiv(formDiv: Element, rawLogId: string): ParsedFormDiv | null 
       if (ids.hostOrigin) origin = ids.hostOrigin;
     } else if (keyLower === 'target url' || keyLower === 'url') {
       if (val && val !== 'Invalid URL') {
+        pageUrl = val;
         actionUrl = val;
         if (origin === 'unknown') origin = extractOrigin(val);
       }
@@ -218,6 +229,17 @@ function parseFormDiv(formDiv: Element, rawLogId: string): ParsedFormDiv | null 
     }
   }
 
+  if (formRendererId === undefined) {
+    formRendererId = fields.find((f) => f.hostFormRendererId !== undefined)?.hostFormRendererId;
+  }
+  if (!hostFrame) {
+    hostFrame = fields.find((f) => f.hostFrame)?.hostFrame;
+  }
+  if (origin === 'unknown') {
+    const fieldOrigin = fields.find((f) => f.hostOrigin && f.hostOrigin !== 'unknown')?.hostOrigin;
+    if (fieldOrigin) origin = fieldOrigin;
+  }
+
   return {
     formSignature,
     alternativeFormSignature,
@@ -226,6 +248,7 @@ function parseFormDiv(formDiv: Element, rawLogId: string): ParsedFormDiv | null 
     formRendererId,
     hostFrame,
     origin,
+    pageUrl,
     actionUrl,
     mayRunAutofillAi,
     fields,
@@ -264,14 +287,30 @@ function findOrCreateForm(
   formMap: Map<string, FormTimeline>,
   parsed: ParsedFormDiv,
   rawLogId: string,
+  sourceFile?: string,
 ): FormTimeline {
   const formIdPart = parsed.formSignature ?? `rid:${parsed.formRendererId ?? 'unknown'}`;
   const formKey = `${bucket.index}|${parsed.origin}|${formIdPart}|${parsed.formRendererId ?? ''}`;
   let form =
     formMap.get(formKey) ??
-    (parsed.formRendererId
+    (parsed.formRendererId !== undefined
       ? bucket.forms.find(
-          (f) => f.formRendererId === parsed.formRendererId && f.origin === parsed.origin,
+          (f) =>
+            f.formRendererId === parsed.formRendererId &&
+            (f.origin === parsed.origin || parsed.origin === 'unknown' || f.origin === 'unknown'),
+        )
+      : undefined) ??
+    (parsed.fields.length > 0
+      ? bucket.forms.find((f) =>
+          parsed.fields.some(
+            (pf) =>
+              pf.rendererId &&
+              f.fields.some(
+                (ef) =>
+                  ef.rendererId === pf.rendererId &&
+                  (!pf.hostFrame || !ef.hostFrame || ef.hostFrame === pf.hostFrame),
+              ),
+          ),
         )
       : undefined);
   if (!form) {
@@ -280,6 +319,8 @@ function findOrCreateForm(
       markerIndex: bucket.index,
       markerLabel: bucket.label,
       origin: parsed.origin,
+      sourceFile,
+      pageUrl: parsed.pageUrl,
       actionUrl: parsed.actionUrl,
       formName: parsed.formName,
       formRendererId: parsed.formRendererId,
@@ -301,6 +342,7 @@ function findOrCreateForm(
     bucket.forms.push(form);
   }
 
+  if (parsed.pageUrl && !form.pageUrl) form.pageUrl = parsed.pageUrl;
   if (parsed.actionUrl && !form.actionUrl) form.actionUrl = parsed.actionUrl;
   if (parsed.formName && !form.formName) form.formName = parsed.formName;
   if (parsed.mayRunAutofillAi !== undefined) form.mayRunAutofillAi = parsed.mayRunAutofillAi;
@@ -332,6 +374,38 @@ function findOrCreateForm(
   }
   if (!form.rawLogIds.includes(rawLogId)) form.rawLogIds.push(rawLogId);
   return form;
+}
+
+function attachAbortEntries(
+  bucket: MarkerBucket,
+  formMap: Map<string, FormTimeline>,
+  el: Element,
+  abortMsg: string,
+  detail: string,
+  rawLogId: string,
+  fallbackToLastForm: boolean,
+  sourceFile?: string,
+): void {
+  const formEls = Array.from(el.querySelectorAll('.form'));
+  let attachedAny = false;
+  for (const formEl of formEls) {
+    const parsed = parseFormDiv(formEl, rawLogId);
+    if (!parsed) continue;
+    const form = findOrCreateForm(bucket, formMap, parsed, rawLogId, sourceFile);
+    if (!form.abortReasons.some((a) => a.message === abortMsg)) {
+      form.abortReasons.push({ message: abortMsg, detail, rawLogId });
+    }
+    attachedAny = true;
+  }
+  if (!attachedAny && fallbackToLastForm) {
+    const lastForm = bucket.forms.at(-1);
+    if (lastForm) {
+      if (!lastForm.abortReasons.some((a) => a.message === abortMsg)) {
+        lastForm.abortReasons.push({ message: abortMsg, detail, rawLogId });
+      }
+      if (!lastForm.rawLogIds.includes(rawLogId)) lastForm.rawLogIds.push(rawLogId);
+    }
+  }
 }
 
 export function parseAutofillInternalsDocument(doc: Document, fileName?: string): SessionModel {
@@ -414,17 +488,17 @@ export function parseAutofillInternalsDocument(doc: Document, fileName?: string)
       }
 
       if (message === 'LocalHeuristicDidNotFindEnoughFillableFields') {
-        const lastForm = currentMarker.forms.at(-1);
-        if (lastForm) {
-          if (!lastForm.abortReasons.some((a) => a.message === message)) {
-            lastForm.abortReasons.push({
-              message,
-              detail: text,
-              rawLogId,
-            });
-          }
-          if (!lastForm.rawLogIds.includes(rawLogId)) lastForm.rawLogIds.push(rawLogId);
-        }
+        const firstLine = text.split('\n')[0] ?? message;
+        attachAbortEntries(
+          currentMarker,
+          formMap,
+          el,
+          message,
+          firstLine,
+          rawLogId,
+          true,
+          fileName,
+        );
         continue;
       }
 
@@ -432,7 +506,7 @@ export function parseAutofillInternalsDocument(doc: Document, fileName?: string)
       for (const formDiv of formDivs) {
         const parsed = parseFormDiv(formDiv, rawLogId);
         if (parsed) {
-          findOrCreateForm(currentMarker, formMap, parsed, rawLogId);
+          findOrCreateForm(currentMarker, formMap, parsed, rawLogId, fileName);
         }
       }
       continue;
@@ -440,24 +514,17 @@ export function parseAutofillInternalsDocument(doc: Document, fileName?: string)
 
     // 2. AbortParsing
     if (scope === 'AbortParsing') {
-      const formDivs = Array.from(el.querySelectorAll('.form'));
       const firstLine = text.split('\n')[0] ?? message ?? 'AbortParsing';
-      if (formDivs.length > 0) {
-        for (const formDiv of formDivs) {
-          const parsed = parseFormDiv(formDiv, rawLogId);
-          if (parsed) {
-            const form = findOrCreateForm(currentMarker, formMap, parsed, rawLogId);
-            const abortMsg = message ?? 'AbortParsing';
-            if (!form.abortReasons.some((a) => a.message === abortMsg)) {
-              form.abortReasons.push({
-                message: abortMsg,
-                detail: firstLine,
-                rawLogId,
-              });
-            }
-          }
-        }
-      }
+      attachAbortEntries(
+        currentMarker,
+        formMap,
+        el,
+        message ?? 'AbortParsing',
+        firstLine,
+        rawLogId,
+        false,
+        fileName,
+      );
       continue;
     }
 
@@ -469,7 +536,7 @@ export function parseAutofillInternalsDocument(doc: Document, fileName?: string)
       if (formDiv) {
         const parsed = parseFormDiv(formDiv, rawLogId);
         if (parsed) {
-          const form = findOrCreateForm(currentMarker, formMap, parsed, rawLogId);
+          const form = findOrCreateForm(currentMarker, formMap, parsed, rawLogId, fileName);
           form.fillEvents.push({ fillingProduct, isRefill, rawLogId });
 
           // The sibling <table> directly after `.form` holds per-field Fillable / Skipped rows.
@@ -617,7 +684,7 @@ export function parseAutofillInternalsDocument(doc: Document, fileName?: string)
       if (formDiv) {
         const parsed = parseFormDiv(formDiv, rawLogId);
         if (parsed) {
-          targetForm = findOrCreateForm(currentMarker, formMap, parsed, rawLogId);
+          targetForm = findOrCreateForm(currentMarker, formMap, parsed, rawLogId, fileName);
         }
       }
       targetForm ??= currentMarker.forms.at(-1);

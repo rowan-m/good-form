@@ -75,7 +75,14 @@ export function extractOrigin(urlOrHost: string | undefined): string {
   const candidate = (parenMatch?.[1] ?? urlOrHost).trim();
   if (!candidate || candidate === 'Invalid URL') return 'unknown';
   try {
-    return new URL(candidate).origin;
+    const parsed = new URL(candidate);
+    if (parsed.origin && parsed.origin !== 'null') {
+      return parsed.origin;
+    }
+    if (parsed.protocol === 'file:') {
+      return candidate.replace(/^file:\/\//, '') || 'local HTML';
+    }
+    return candidate;
   } catch {
     let end = candidate.length;
     while (end > 0 && candidate[end - 1] === '/') end -= 1;

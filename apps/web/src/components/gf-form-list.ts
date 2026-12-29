@@ -63,17 +63,17 @@ export class GfFormList extends LitElement {
     .row-top {
       display: flex;
       justify-content: space-between;
-      align-items: baseline;
+      align-items: flex-start;
       gap: 8px;
     }
 
     .name {
       font-weight: 600;
       font-size: 13px;
+      line-height: 1.3;
       color: var(--ink);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+      overflow-wrap: anywhere;
+      min-width: 0;
     }
 
     .origin {
@@ -93,12 +93,19 @@ export class GfFormList extends LitElement {
       margin-top: 2px;
       font-size: 11px;
       color: var(--ink-faint);
+      flex-wrap: wrap;
+    }
+
+    .field-count {
+      white-space: nowrap;
+      flex-shrink: 0;
     }
 
     .badges {
       display: flex;
       gap: 4px;
       flex-shrink: 0;
+      flex-wrap: wrap;
     }
 
     .badge {
@@ -127,6 +134,12 @@ export class GfFormList extends LitElement {
       border: 1px solid var(--ok-border);
     }
 
+    .badge-info {
+      background: var(--info-bg);
+      color: var(--info);
+      border: 1px solid var(--info-border);
+    }
+
     .src-tag {
       font-size: 10px;
       padding: 0 5px;
@@ -150,17 +163,49 @@ export class GfFormList extends LitElement {
     );
   }
 
+  private onListKeyDown(e: KeyboardEvent): void {
+    if (this.forms.length === 0) return;
+    let delta = 0;
+    let jumpIndex: number | null = null;
+    if (e.key === 'ArrowDown') delta = 1;
+    else if (e.key === 'ArrowUp') delta = -1;
+    else if (e.key === 'Home') jumpIndex = 0;
+    else if (e.key === 'End') jumpIndex = this.forms.length - 1;
+    else return;
+
+    e.preventDefault();
+    const currentIdx = Math.max(
+      0,
+      this.forms.findIndex((f) => f.key === this.selectedFormKey),
+    );
+    const nextIdx =
+      jumpIndex !== null ? jumpIndex : (currentIdx + delta + this.forms.length) % this.forms.length;
+    const nextEntry = this.forms.at(nextIdx);
+    if (!nextEntry) return;
+    this.selectForm(nextEntry.key);
+    const buttons = Array.from(this.renderRoot.querySelectorAll<HTMLButtonElement>('.form-btn'));
+    buttons.at(nextIdx)?.focus();
+  }
+
   render() {
     if (this.forms.length === 0) {
       return html`<div class="empty">No matching forms in this view.</div>`;
     }
 
+    const hasSelected = this.forms.some((f) => f.key === this.selectedFormKey);
+
     return html`
-      <div class="list" role="listbox" aria-label="Forms in session">
-        ${this.forms.map((entry) => {
+      <div class="list" role="listbox" aria-label="Forms in session" @keydown=${this.onListKeyDown}>
+        ${this.forms.map((entry, idx) => {
           const fd = entry.diagnosis;
           const isSelected = entry.key === this.selectedFormKey;
+          const isTabbable = isSelected || (!hasSelected && idx === 0);
           const totalIssues = fd.counts.error + fd.counts.warning;
+          const fieldCountText = `${fd.form.fields.length} field${fd.form.fields.length === 1 ? '' : 's'}`;
+          const pageContext = fd.form.pageTitle
+            ? `${fd.pageLabel} · ${fd.form.pageTitle}`
+            : fd.pageLabel;
+          const optionAriaLabel = `${fd.displayName}, ${pageContext}, ${fieldCountText}`;
           const markerTag = entry.markerLabel
             ? html`<span class="src-tag">${entry.markerLabel}</span>`
             : null;
@@ -170,6 +215,8 @@ export class GfFormList extends LitElement {
               class="form-btn ${isSelected ? 'selected' : ''} ${fd.isBackgroundNoise ? 'noise' : ''}"
               role="option"
               aria-selected=${isSelected ? 'true' : 'false'}
+              aria-label=${optionAriaLabel}
+              tabindex=${isTabbable ? '0' : '-1'}
               @click=${() => this.selectForm(entry.key)}
             >
               <div class="row-top">
@@ -186,15 +233,20 @@ export class GfFormList extends LitElement {
                       : null
                   }
                   ${
-                    totalIssues === 0 && !fd.isBackgroundNoise
+                    totalIssues === 0 && fd.counts.info > 0
+                      ? html`<span class="badge badge-info">${fd.counts.info} info</span>`
+                      : null
+                  }
+                  ${
+                    totalIssues === 0 && fd.counts.info === 0 && !fd.isBackgroundNoise
                       ? html`<span class="badge badge-ok">Clean</span>`
                       : null
                   }
                 </span>
               </div>
-              <div class="origin" title=${fd.form.origin}>${fd.form.origin}</div>
+              <div class="origin" title=${pageContext}>${fd.pageLabel}</div>
               <div class="meta">
-                <span>${fd.form.fields.length} field${fd.form.fields.length === 1 ? '' : 's'}</span>
+                <span class="field-count">${fieldCountText}</span>
                 <span class="badges">
                   ${markerTag}
                   ${
@@ -205,6 +257,11 @@ export class GfFormList extends LitElement {
                   ${
                     fd.form.sources.includes('password-manager-internals')
                       ? html`<span class="src-tag">Passwords</span>`
+                      : null
+                  }
+                  ${
+                    fd.form.sources.includes('dom-snapshot')
+                      ? html`<span class="src-tag">DOM</span>`
                       : null
                   }
                 </span>
